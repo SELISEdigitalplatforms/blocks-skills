@@ -54,7 +54,7 @@ A schedule, email or anonymous-webhook workflow has no signed-in user, so `block
   "position": { "x": 260, "y": 0 },
   "parameters": {
     "httpMethod": "POST",
-    "url": "<data-gateway-url>",
+    "url": "https://<api-domain>/data/v4/gateway",
     "authenticationType": "clientCredential",
     "clientId": "<m2m-client-id>",
     "haveHeaders": true,
@@ -67,7 +67,7 @@ A schedule, email or anonymous-webhook workflow has no signed-in user, so `block
 ```
 
 - `clientId` is an active client credential of this project; the schema's access level and policies must admit it (`User` access admits any authenticated caller, client credentials included). No secret goes in the node.
-- `<data-gateway-url>` is the Data Gateway's GraphQL endpoint on the project's API domain, called with `POST`.
+- `<api-domain>` is the project's API host (for example `api.seliseblocks.com`); the gateway path is `/data/v4/gateway`, called with `POST`.
 - `x-blocks-key` is the project key; it is stored in the node and redacted on export.
 - `havebody` must be lowercase (see `httpRequest` in [nodes.md](nodes.md)).
 - The body is the GraphQL request `{ query, variables }`; write the query as in `blocks-data-gateway-crud`.
