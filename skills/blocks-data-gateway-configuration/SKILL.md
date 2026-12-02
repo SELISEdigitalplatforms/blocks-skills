@@ -119,6 +119,36 @@ blocks data reload --yes --json
 - `policyType`: `0` row-level (RLS), `1` column-level (CLS, needs `fieldNames`).
 - `accessLevel`: `0` Inherited, `1` User, `2` Public, `3` Custom (Custom = governed by your policies).
 
+**What the levels and policy fields mean at run time:**
+
+- **`1` User** admits any authenticated caller of this project, a signed-in user or a client credential (machine-to-machine), that sends the project's key. It checks no role and no policy, so every such caller reaches every row. Use `3` Custom with policies when access depends on who the caller is.
+- **Several values in one `staticValue`.** For `IN` / `NOT_IN`, a string `staticValue` holds several values separated by commas (`"admin,manager"`); spaces around them are trimmed. `EQUAL` / `NOT_EQUAL` split a comma value the same way, so a value containing a comma cannot be matched literally. With a list claim such as `Roles` on the left, `IN` matches when any of the caller's roles is in the list.
+- **Write (`operation: 1`, create) row rules can only test the caller.** Only conditions that compare token claims (`Roles`, `UserId`, …) with a static value or another claim (`leftSource: 0` with `rightSource: 0` or `2`) decide. A condition with a record field on either side (`leftSource: 1` or `rightSource: 1`) is not checked against the new record, and an `OR` group that contains one always passes. Don't rely on field conditions in create row rules; enforce field values with column (`policyType: 1`) rules, which do check the record as stored, or with validation rules.
+
+Worked example: a READ row rule where admins and managers see every Invoice row and everyone else only their own, as one `OR` group (`leftSource`/`rightSource`: `0` token claim, `1` record field, `2` static value; `operator`: `0` EQUAL, `8` IN):
+
+```json
+{
+  "security": [
+    { "schemaName": "Invoice", "operation": 0, "policyType": 0, "accessLevel": 3, "fieldNames": [] }
+  ],
+  "policies": [
+    {
+      "schemaName": "Invoice", "policyName": "InvoiceReadOwnOrManager", "policyType": 0, "operation": 0,
+      "isAllowPolicy": true, "priority": 0, "fieldNames": [],
+      "ruleGroup": {
+        "logicalOperator": 1,
+        "rules": [
+          { "leftSource": 0, "leftOperand": "Roles", "operator": 8, "rightSource": 2, "staticValue": "admin,manager" },
+          { "leftSource": 1, "leftOperand": "CreatedBy", "operator": 0, "rightSource": 0, "rightOperand": "UserId" }
+        ],
+        "nestedGroups": []
+      }
+    }
+  ]
+}
+```
+
 `rules deploy` (and `--dry-run`, `data validate`, `data sync`) checks these entries before anything is sent, and fails without writing anything if a `schemaName` doesn't exist in the project yet.
 
 For a single policy without touching the rest of `rules.json`, use the granular commands instead of a full pull/edit/deploy round-trip:

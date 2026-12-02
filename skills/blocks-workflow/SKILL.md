@@ -34,9 +34,10 @@ When it's a close call, prefer the smallest thing that works: a rule or an SDK c
 
 A workflow file is exactly `{ name, settings, nodes[], edges[] }` — the same shape the portal's editor exports and imports, so a file exported from one project imports into another.
 
-- **nodes[]** — each node has `id`, `name`, `category` (`trigger` | `logic` | `transform` | `action`), `type`, `version` (always `"v1"`), `position:{x,y}`, and a `parameters` object whose fields depend on the type.
+- **nodes[]** — each node has `id`, `name`, `category` (`trigger` | `logic` | `transform` | `action`), `type`, `version` (`"v1"` or `"v2"`, see the version gotcha below), `position:{x,y}`, and a `parameters` object whose fields depend on the type.
 - **edges[]** — `{ id, source, target, sourceHandle, targetHandle }` wire node outputs to inputs. Every node emits from `source` except the `if` node, which has two handles: `if-true` and `if-false`.
-- **expressions** — parameters interpolate upstream data with `{{$json.field}}` (the current item), `{{$node["Node Name"].json.field}}` (a named upstream node), and `$items` for the full set inside a Code node.
+- **expressions** — parameters interpolate upstream data with `{{$json.field}}` (the current item) and `{{$node["Node Name"].json.field}}` (a named upstream node).
+- **Code node scripts** use different names per `mode`. `"each"` (per item): `$json` is the current item and `$node["Node Name"].json` an upstream node's item. `"all"` (once over every item; the default): `$items` is the array of `{ json }` items and `$node["Node Name"]` has `first()`, `last()`, `all()` and `item(i)` (so `$node["Node Name"].first().json`). `$json` is not declared there and `$node["Node Name"].json` is undefined, so using either fails the step. See the `code` entry in [references/nodes.md](references/nodes.md).
 
 There are **12 node types**. The full catalogue — every type, its exact `parameters` fields, allowed values, and output handles — is in [references/nodes.md](references/nodes.md). Two complete, annotated real workflows (a webhook orchestration and a data-trigger side-effect) are in [references/examples.md](references/examples.md). Read those before hand-writing a graph.
 
@@ -56,10 +57,12 @@ The normal loop is: design the graph → write the JSON → `logic workflow impo
 
 ## Secrets
 
-A workflow export embeds live credentials in cleartext — client secrets, the `x-blocks-key` header value, composite client credentials sit inside node `parameters`. Two consequences:
+Client Credential nodes carry only a `clientId`. At run time the engine looks that id up in the project's client credentials and reads the secret there (stored in the credential or as a Blocks Secrets reference); a `clientSecret` field in a node is legacy, ignored, and removed when the workflow is saved. Copying such a node to another workflow or project needs only the `clientId`, which must exist in the destination project. Other values typed into a node, such as the `x-blocks-key` header, are still stored in its `parameters`.
 
-- **Export redacts by default.** `workflow export` replaces those values with `__REDACTED__`. Use `--include-secrets` only when you deliberately want a runnable copy, and never commit that file.
-- **Prefer delegated auth over embedded secrets when authoring.** For `httpRequest`/`dataAction` nodes calling Blocks services, use `authenticationType: "blocksAuthentication"` (a delegated token, no stored secret) instead of `clientCredential` with a hard-coded id/secret wherever the call allows it. If a file still carries `__REDACTED__` placeholders, `import` warns — fill them in before the workflow will run.
+- **An unknown, inactive or secret-less `clientId` does not fail the node.** The request is sent without an `Authorization` header, so the failure shows up as the called service's 401/403. Check the `clientId` exists and is active in the project before blaming the call.
+- **Export redacts by default.** `workflow export` replaces stored values such as header secrets with `__REDACTED__`. Use `--include-secrets` only when you deliberately want a runnable copy, and never commit that file. If a file still carries `__REDACTED__` placeholders, `import` warns; fill them in before the workflow will run.
+- **`blocksAuthentication` acts as the user who started the run**, with no stored secret. That is the caller of an authenticated webhook, whoever made the write that fired a `dataGateway` trigger (a user, or the client credential that wrote it), or the editor user for Execute step / Resume in the editor. **Schedule, email and anonymous-webhook runs have no such user**: the node fails with "No signed-in user started this run … set this node to Client Credential." Use `authenticationType: "clientCredential"` with a machine-to-machine `clientId` there; nothing falls back to another identity. Known issue: organization-scoped roles are not carried in the delegated token (Blocks report 9301c178), so a call that needs an org-scoped role also needs Client Credential.
+- **Calling the Data Gateway from an unattended workflow** (schedule, email, anonymous webhook): use an `httpRequest` node with Client Credential and the `x-blocks-key` header. The full pattern is in [references/examples.md](references/examples.md#3-unattended-data-gateway-call).
 
 ## Mutation discipline
 
@@ -70,7 +73,7 @@ A workflow export embeds live credentials in cleartext — client secrets, the `
 - **A created or imported workflow is inactive.** It won't run until `logic workflow publish`. Import with `--publish` to do both at once.
 - **Import matches by name, not id.** A file's node/workflow ids belong to whatever project produced it; `import` assigns fresh ids and finds the destination workflow by name. Two workflows you want kept separate must have different names.
 - **Tenant-scoped nodes get re-pointed on import.** `dataAction`, `dataGateway`, and `sendMail` nodes have their `projectKey` set to the destination project automatically; `sendMail` templates are namespaced per tenant. A `projectShortKey` reference can only be updated if you pass `--project-slug <slug>` — otherwise `import` warns and leaves it.
-- **`version` is always `"v1"`.** Don't invent other version strings; the engine matches nodes by `type`, and every real node is `v1`.
+- **`version` is `"v1"` or `"v2"`; keep the version a fetched workflow returns.** The engine picks the executor by (`type`, `version`). Most types run as `v1` or `v2` alike. These exist only as `v2`: `switch`, `merge`, `splitOut`, `iamUser`, `notification`, `blocksEvent`, `errorTrigger`, `manual`. For other types an unregistered version runs as `v1` and the run log says so; a `v2`-only type with any other version fails the step. Don't invent other version strings.
 - **The `if` node is the only branch.** Wire its `if-true`/`if-false` handles; all other nodes flow from `source`.
 - **Dropped nodes/edges are reported, not fatal.** Import counts and skips malformed nodes and dangling edges; check the `issues`/`warnings` in the output.
 

@@ -1,6 +1,6 @@
-# Two worked examples
+# Worked examples
 
-Both are real workflows, described structurally. Secrets are shown as `__REDACTED__` — a `workflow export` produces exactly that unless `--include-secrets` is passed.
+The first two are real workflows, described structurally; the third is a verified node pattern. Stored secrets such as header values are shown as `__REDACTED__`, which is what `workflow export` produces unless `--include-secrets` is passed.
 
 ---
 
@@ -11,18 +11,18 @@ A `webhook` trigger fans through checks and ends in either a create call or an e
 Flow:
 
 1. **`webhook` (trigger)** — `Create User Webhook`, `httpMethod: POST`, `authType: "blocksAuthorization"`, `authorizationMode: "RolesOnly"`, `roles: { mode: "and", values: ["firmadmin"] }`. The caller's payload is available downstream as `{{$node["Create User Webhook"].json.output.<field>}}`.
-2. **`httpRequest` (action)** — `Get Current Subscription`, `GET` a subscriptions endpoint with `authenticationType: "blocksAuthentication"` (delegated token).
+2. **`httpRequest` (action)** — `Get Current Subscription`, `GET` a subscriptions endpoint with `authenticationType: "blocksAuthentication"`, which acts as the signed-in caller of this authenticated webhook.
 3. **`if` (logic)** — `Check If Subscribed`: compares `{{$json.output.data}}` `equals` `null`. `if-false` (has a subscription) continues; `if-true` goes to a `setfield` node that returns `{ isSuccess: false, errors: "NOT_SUBSCRIBED" }`.
 4. **`code` (transform)** — `Allowed User Count`: `mode: "each"`, pulls the seat cap out of the subscription: `return { maxQuantity: $json.data.quantities.find(x => x.itemKey == "User").maxQuantity };`.
 5. **`httpRequest` (action)** — `Get User Count`: `POST` the IAM users list with a `pageSize: 1` body to read `totalCount`.
-6. **`code` (transform)** — `Map User Counts`: combines the two: `return { allowedUserCount: $node["Allowed User Count"]?.json?.maxQuantity ?? 0, userCount: $json.totalCount };`.
+6. **`code` (transform)** — `Map User Counts`: `mode: "each"` (the per-item form below needs it; in mode `"all"` it would be `$node["Allowed User Count"].first().json.maxQuantity` and `$items[0].json.totalCount`), combines the two: `return { allowedUserCount: $node["Allowed User Count"]?.json?.maxQuantity ?? 0, userCount: $json.totalCount };`.
 7. **`if` (logic)** — `Check If Allowed`: `{{$json.output.userCount}}` `less_than` `{{$json.output.allowedUserCount}}`. `if-true` → create; `if-false` → a `setfield` returning `{ isSuccess: false, errors: "NOT_SUPPORTED" }`.
 8. **`httpRequest` (action)** — `Create User`: `POST` IAM create-user, body built from the webhook payload with expressions like `"email": "{{$node["Create User Webhook"].json.output.email}}"` and `"roles": {{$node["Create User Webhook"].json.output.roles}}`.
 
 Patterns worth copying:
 - **Branch early, respond with `setfield`.** Each failure path ends in a `setfield` node that returns a small `{ isSuccess, errors }` object, so the webhook's response is meaningful.
 - **`code` nodes do the shaping**, `if` nodes do the gating, `httpRequest` nodes do the calls.
-- Prefer `authenticationType: "blocksAuthentication"` on the Blocks calls. Where the example used `clientCredential` with an embedded `clientId`/`clientSecret`, that credential is a secret — on export it becomes `__REDACTED__` and must be re-supplied on import.
+- `authenticationType: "blocksAuthentication"` works here because an authenticated webhook has a signed-in caller. Where a call uses `clientCredential`, the node carries only the `clientId`; the engine reads the secret from the project's client credentials at run time, so copying the node needs only that `clientId` to exist in the destination project.
 
 ---
 
@@ -45,9 +45,38 @@ Patterns worth copying:
 
 ---
 
+## 3. Unattended Data Gateway call
+
+A schedule, email or anonymous-webhook workflow has no signed-in user, so `blocksAuthentication` cannot reach the Data Gateway. Call the gateway with an `httpRequest` node and a machine-to-machine client credential instead:
+
+```json
+{ "id": "n2", "name": "Read Orders", "category": "action", "type": "httpRequest", "version": "v1",
+  "position": { "x": 260, "y": 0 },
+  "parameters": {
+    "httpMethod": "POST",
+    "url": "https://<api-domain>/data/v4/gateway",
+    "authenticationType": "clientCredential",
+    "clientId": "<m2m-client-id>",
+    "haveHeaders": true,
+    "headers": { "x-blocks-key": "<project-key>" },
+    "havebody": true,
+    "bodyContentType": "json",
+    "body": "{ \"query\": \"<graphql query>\", \"variables\": { } }"
+  },
+  "settings": {}, "pinData": null }
+```
+
+- `clientId` is an active client credential of this project; the schema's access level and policies must admit it (`User` access admits any authenticated caller, client credentials included). No secret goes in the node.
+- `<api-domain>` is the project's API host (for example `api.seliseblocks.com`); the gateway path is `/data/v4/gateway`, called with `POST`.
+- `x-blocks-key` is the project key; it is stored in the node and redacted on export.
+- `havebody` must be lowercase (see `httpRequest` in [nodes.md](nodes.md)).
+- The body is the GraphQL request `{ query, variables }`; write the query as in `blocks-data-gateway-crud`.
+
+---
+
 ## Using these
 
-Export either workflow from a project with `blocks logic workflow export <id>` to see the full JSON, then adapt. To load an adapted file into a project:
+Export a workflow from a project with `blocks logic workflow export <id>` to see the full JSON, then adapt. To load an adapted file into a project:
 
 ```
 blocks logic workflow import --file my-workflow.json --project-slug <slug> --dry-run --json
