@@ -1,10 +1,12 @@
 # Workflow node catalogue
 
-Every node in a workflow file carries `id`, `name`, `category`, `type`, `version` (always `"v1"`), `position:{x,y}`, `parameters:{...}`, `settings:{}`, and optional `pinData`/`handle`. This file lists every `type`, its exact `parameters` fields, allowed values, and output handles.
+Every node in a workflow file carries `id`, `name`, `category`, `type`, `version` (`"v1"` or `"v2"`), `position:{x,y}`, `parameters:{...}`, `settings:{}`, and optional `pinData`/`handle`. This file lists every `type`, its exact `parameters` fields, allowed values, and output handles.
+
+**Versions**: the engine picks the executor by (`type`, `version`). Keep the version a fetched workflow returns. `switch`, `merge`, `splitOut`, `iamUser`, `notification`, `blocksEvent`, `errorTrigger` and `manual` exist only as `"v2"`; every other type runs as `"v1"` or `"v2"` alike. An unregistered version of those other types runs as `"v1"`; a `v2`-only type with another version fails the step.
 
 Categories: `trigger` (entry points), `logic` (branching), `transform` (reshape data), `action` (call something). A workflow has exactly one trigger reached first.
 
-**Expressions** (any string parameter): `{{$json.field}}` = the current item; `{{$node["Node Name"].json.field}}` = a named upstream node's output; inside a Code node, `$json`/`$item`, `$items` (all items), `$node["Name"]`.
+**Expressions** (any string parameter): `{{$json.field}}` = the current item; `{{$node["Node Name"].json.field}}` = a named upstream node's output. Code node scripts use their own names, which depend on the node's `mode`; see [`code`](#code).
 
 **Output handles**: every node emits from a single `source` handle **except** `if`, which emits from `if-true` and `if-false`. Wire handles in `edges[].sourceHandle`.
 
@@ -28,6 +30,21 @@ Fires on a Data Gateway collection change.
 - `collectionName`: string (required)
 - `schemaName`: string
 - `operation`: `"Inserted"|"Updated"|"Deleted"` (required)
+
+Output: one item per changed document. Every item has `Operation`, `CollectionName`, `SchemaName`, `Timestamp` (ISO 8601) and `DocumentId` (the row's `_id`). For `Inserted` and `Deleted`, the row's other fields follow at the top level. For `Updated`, the item has no row fields, only `UpdatedFields: [{ FieldName, OldValue, NewValue }]`, with both values as strings (`""` when empty). An event with no documents emits one item with only `Operation`, `CollectionName`, `SchemaName` and `Timestamp`.
+
+```json
+{ "Operation": "Inserted", "CollectionName": "Orders", "SchemaName": "Order",
+  "Timestamp": "2026-12-02T08:00:00.0000000Z", "DocumentId": "a1", "Name": "x" }
+```
+
+```json
+{ "Operation": "Updated", "CollectionName": "Orders", "SchemaName": "Order",
+  "DocumentId": "a1", "Timestamp": "2026-12-02T08:05:00.0000000Z",
+  "UpdatedFields": [ { "FieldName": "Status", "OldValue": "open", "NewValue": "paid" } ] }
+```
+
+Row fields with the same name as an envelope field replace it. `blocksAuthentication` nodes downstream act as whoever made the write: a user, or the client credential that wrote it. A write with no authenticated caller leaves none, and those nodes fail.
 
 ### `schedule`
 Fires on a cron schedule.
@@ -59,9 +76,19 @@ Branches on one or more conditions.
 
 ### `code`
 Runs JavaScript. Returns an object (or array) that becomes the node's output.
-- `mode`: `"each"` (run per item) | `"all"` (run once over `$items`)
+- `mode`: `"each"` (run per item) | `"all"` (run once over `$items`; the default, and any value other than `"each"` runs as `"all"`)
 - `language`: `"js"` (only JS is supported)
 - `script`: the code, e.g. `return { total: $json.a + $json.b };`
+
+What a script can read depends on `mode`:
+
+| | `"each"` (per item) | `"all"` (once) |
+|---|---|---|
+| Current item | `$json` (also `$item`) | not declared: using `$json` fails the step |
+| All input items | not declared: using `$items` fails the step | `$items`, an array of `{ json }` items: `$items[0].json.field` |
+| Upstream node | `$node["Name"].json.field` | `$node["Name"].first().json.field`, also `.last()`, `.all()`, `.item(i)`; `$node["Name"].json` is undefined, so `.json.field` fails the step |
+
+In mode `"all"`, when the code node follows the webhook directly, the webhook's item is `$items[0].json` (or `$node["Hook"].first().json`). Valid in mode `"all"`: `return [{ json: $node["Hook"].first().json }];`. These names apply to scripts only; parameter expressions keep the `{{$node["Name"].json.field}}` form above.
 
 ### `setfield`
 Builds/maps an output object without code.
@@ -79,10 +106,11 @@ Calls an HTTP/REST endpoint.
 - `httpMethod`: `"GET"|"POST"|"PUT"|"PATCH"|"DELETE"|"HEAD"|"OPTIONS"` (required)
 - `url`: string/expression (required)
 - `haveQueryParameters`: bool; `queryParameters`: `{ [k]: string }`
-- `haveHeaders`: bool; `headers`: `{ [k]: string }` (e.g. `x-blocks-key` — a secret)
-- `authenticationType`: `"blocksAuthentication"` (delegated token, no stored secret — **prefer this** for Blocks calls) | `"clientCredential"` | `""`
-- `clientId` / `clientSecret` / `clientCredential_composite`: only for `clientCredential` (secrets)
-- `haveBody`: bool; `bodyContentType`: `"json"|"xml"|"text"|"html"`; `body`: string/expression
+- `haveHeaders`: bool; `headers`: `{ [k]: string }` (e.g. `x-blocks-key`; stored in the node and redacted on export)
+- `authenticationType`: `"blocksAuthentication"` | `"clientCredential"` | `""`
+  - `blocksAuthentication`: acts as whoever started the run (authenticated webhook caller, the user or client credential whose write fired a `dataGateway` trigger, or the editor user for Execute step / Resume). Schedule, email and anonymous-webhook runs have no such user, and the node fails telling you to use Client Credential.
+  - `clientCredential`: set `clientId` only. The engine reads the secret from the project's client credentials at run time; a `clientSecret` in the node is legacy and ignored. An unknown, inactive or secret-less `clientId` sends the request without `Authorization` rather than failing the node.
+- `havebody`: bool, spelled in lowercase. The engine and the console read `havebody`; a node saved with `haveBody` opens in the console with the body toggle off. `bodyContentType`: `"json"|"xml"|"text"|"html"`; `body`: string/expression
 
 ### `dataAction`
 CRUD on a Data Gateway collection (GraphQL under the hood). `projectKey` is re-pointed to the destination project on import.
@@ -90,7 +118,7 @@ CRUD on a Data Gateway collection (GraphQL under the hood). `projectKey` is re-p
 - `collectionName`: string (required); `schemaName`: string; `projectShortKey`: string
 - `filter`: `{ [field]: value }` (where conditions); `fieldMapping`: `{ [field]: value }`; `getFields`: string[]
 - `rawQueryMode`: bool; `rawQuery`: raw GraphQL string (when `rawQueryMode`)
-- `authenticationType`: `"blocksAuthentication"|"clientCredential"`; `clientId`/`clientSecret` for the latter
+- `authenticationType`: `"blocksAuthentication"|"clientCredential"`; `clientId` only for the latter. Both behave as in `httpRequest` above.
 
 ### `sendMail`
 Sends templated email via the Mail service. On import, `EmailTemplate` is namespaced per tenant.
@@ -107,7 +135,7 @@ Invokes an AI Agent widget.
 ### `proxy`
 Routes a request through the Proxy service (no upstream credential in the node).
 - `slug`: string (required); `routeMethod`: HTTP method (required); `routePath`: route template with `{name}` segments
-- `pathParams`: `{ [name]: expression }`; `haveQuery`: bool; `queryParams`: `{ [k]: expression }`; `haveBody`: bool; `body`: JSON/expression
+- `pathParams`: `{ [name]: expression }`; `haveQuery`: bool; `queryParams`: `{ [k]: expression }`; `havebody`: bool (lowercase, as in `httpRequest`); `body`: JSON/expression
 
 ### `function`
 Runs a deployed Blocks function and waits for its result (the step's output is the handler's parsed return value). The function must be deployed and have `workflowEnabled` on its trigger; find ids with `blocks logic function list`. The step waits for the function's own 30 s limit — a wait setting is ignored.
@@ -119,7 +147,7 @@ Runs a deployed Blocks function and waits for its result (the step's output is t
 
 ## Minimal example
 
-A webhook that branches on a number and calls one of two endpoints:
+A webhook that branches on a number and calls an external endpoint. The webhook is anonymous (`authType: "none"`), so the call carries no Blocks authentication; a `blocksAuthentication` node would fail here (see `httpRequest`).
 
 ```json
 {
@@ -138,7 +166,7 @@ A webhook that branches on a number and calls one of two endpoints:
     { "id": "n3", "name": "Allow", "category": "action", "type": "httpRequest", "version": "v1",
       "position": { "x": 520, "y": -80 },
       "parameters": { "httpMethod": "POST", "url": "https://api.example.com/allow",
-        "authenticationType": "blocksAuthentication", "haveBody": false },
+        "authenticationType": "", "havebody": false },
       "settings": {}, "pinData": null }
   ],
   "edges": [
