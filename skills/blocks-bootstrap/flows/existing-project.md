@@ -28,12 +28,14 @@ blocks data schema list --json
 # Supporting services
 blocks mail config list --json
 blocks storage config list --json
-blocks localization language list --json
-blocks localization module list --json
+blocks localization language list-for-tenant --json  # this project's languages, not the catalog
+blocks localization module list-for-tenant --json
 
 # Has it ever shipped, only when the repo is unambiguous
 blocks release builds list <repoId> --json
 ```
+
+The plain `list` forms return the whole catalog, not this project's own languages and modules; the localization skill (`blocks-localization-configuration`) documents both.
 
 `blocks iam me --json` is worth adding when the user asks who *they* are. It prefers the impersonated project token when a project resolves and falls back to the account token only when no project resolves.
 
