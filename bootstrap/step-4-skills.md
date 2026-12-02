@@ -8,8 +8,14 @@ Steps 4 and 5 replace directories wholesale. Before removing anything, prove not
 
 ```bash
 git check-ignore -q .agents/skills && echo "WARNING: .agents/skills is git-ignored — changes are invisible to git"
+while IFS= read -r front; do
+  [ -n "$front" ] || continue
+  git check-ignore -q "$front/" && echo "WARNING: $front is git-ignored — stubs will not be committed; allow it with e.g. '.claude/*' and '!.claude/skills/'"
+done < "$TMP/skill-fronts.txt"
 git status --porcelain --ignored -- .agents $(cat "$TMP/skill-fronts.txt")
 ```
+
+An ignored front means its stubs never reach the repository, so every other clone fails [Step 7](step-7-verify.md). Pass the warning on to the user in the [Step 8](step-8-report.md) report; changing `.gitignore` is their call.
 
 Then, for each skill about to be installed, check `.agents/skills/<s>` **and** every `<front>/<s>` in `skill-fronts.txt`. Step 5 overwrites stubs just as wholesale as Step 4 overwrites content, so a hand-written stub is exactly as losable as a hand-edited skill.
 
