@@ -18,9 +18,9 @@ Decide the one trigger (`webhook` / `dataGateway` / `schedule` / `email`), then 
 
 Produce a `{ name, settings, nodes[], edges[] }` file. Rules:
 - Give every node an `id` that is consistent within the file; `import` will assign fresh global ids and rewrite edges, so they only need to be unique within this file.
-- `version` is `"v1"` on every node.
+- `version` is `"v1"` or `"v2"`. Keep the version a fetched or exported workflow already has; `switch`, `merge`, `splitOut`, `iamUser`, `notification`, `blocksEvent`, `errorTrigger` and `manual` exist only as `"v2"` (see the version gotcha in SKILL.md).
 - Wire edges from `source`, except the `if` node's `if-true` / `if-false`.
-- Prefer `authenticationType: "blocksAuthentication"` on Blocks `httpRequest`/`dataAction` calls so no secret is stored. If you must embed a `clientSecret`, know it lands in the file in cleartext.
+- Pick the authentication by trigger. `authenticationType: "blocksAuthentication"` acts as the user who started the run, so use it only when an authenticated caller does (authenticated webhook, an authenticated data write, editor runs). Schedule, email and anonymous-webhook workflows need `"clientCredential"` with a `clientId`; the node stores only that id and the engine resolves the secret at run time (see Secrets in SKILL.md).
 
 ## 4. Dry-run the import
 

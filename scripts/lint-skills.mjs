@@ -62,6 +62,10 @@ const DESCRIPTION_HARD_LIMIT = 1024;
 const DESCRIPTION_WARN_LIMIT = 700;
 const NAME_LIMIT = 64;
 const ENDPOINT_PATTERN = /\/(iam|data|os|logic|release|localization)\/v4\/[A-Za-z0-9/{}._-]*/g;
+// The one sanctioned exception to check 4: a workflow `httpRequest` node has to
+// name its URL, and the unattended Data Gateway call example in blocks-workflow
+// needs the gateway path. One path in one file; anything else still fails.
+const ENDPOINT_EXEMPTIONS = new Map([["blocks-workflow/references/examples.md", new Set(["/data/v4/gateway"])]]);
 const MONOREPO_PATH_PATTERN = /(?<!\/)\b(?:blocks-cli|blocks-client|blocks-skills)\/[A-Za-z0-9_.\/-]*|\bdocs\/AI_[A-Za-z_]*\.md|\bcommand-docs\.json\b/g;
 const cli = resolveCli();
 const registeredCommands = cli
@@ -397,6 +401,7 @@ function checkEndpointsInFile(filePath) {
   const rel = relative(skillsDir, filePath);
 
   for (const match of raw.matchAll(ENDPOINT_PATTERN)) {
+    if (ENDPOINT_EXEMPTIONS.get(rel.split("\\").join("/"))?.has(match[0])) continue;
     errors.push(`${rel}: raw API endpoint path '${match[0]}' -- describe the CLI command/SDK method instead, never the wire path`);
   }
 }

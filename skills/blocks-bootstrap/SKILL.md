@@ -161,6 +161,7 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 - **`--dry-run` before `--yes` on every cloud mutation.** Show the user the exact action, then wait for approval. Never add `--yes` to a call they have not approved.
 - **Never expose secrets, tokens, refresh tokens, client secrets, cookies, JWTs, or passwords** — not in output, not in files, not in commits.
 - **Never invent a project key, domain, API URL, or client id.** If you cannot read it from a command, ask.
+- **Service contracts come from the published OpenAPI files, not memory.** To check a request or response shape, read `https://api.seliseblocks.com/<service>/v4/swagger/<doc>/swagger.json`: `<service>/<doc>` is `data/data`, `localization/localization`, `iam/v1` or `release/v1` (checked 2026-12-02; for data and localization the `v1` document is the whole platform's, not the service's). The files carry `info.version: v1` and no revision, so cite the date you read one. Reading a contract is not calling the service: calls still go through the CLI or SDK.
 - **Treat a GraphQL response carrying an `errors` array as a failure** even when the HTTP status is 200.
 - **An unknown command or flag usually means the CLI is outdated.** Compare `blocks --version` against `npm view @seliseblocks/cli-os version` before working around it.
 - **Run CLI commands sequentially per config directory.** Authentication transitions are mutex-protected; parallel invocations can fail with `auth_transition_busy`.
