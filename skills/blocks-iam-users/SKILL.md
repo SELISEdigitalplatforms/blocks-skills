@@ -101,8 +101,18 @@ Mutations — every one supports `--dry-run` (print the request body and exit, n
 | `blocks iam users update <id> [--first-name] [--last-name] [--phone-number] [--organization-id] [--body '<json>'\|--file <path>] [--dry-run] [--yes] [--json]` | Edits an IAM profile's fields. The endpoint is a sparse patch: omitted fields are kept, `""` via `--body` clears one. `--roles`/`--permissions`/MFA fields are rejected here (the endpoint ignores them) -- use `access grant` and the MFA commands. |
 | `blocks iam users activate <userId> --reason <text> [--dry-run] [--yes] [--json]` | Restores access for a previously deactivated account. `--reason` is required (IAM records it); without it the command stops with `reason_required`. `deactivate` takes no reason. |
 | `blocks iam users deactivate <userId> [--dry-run] [--yes] [--json]` | Removes access without deleting the record. |
-| `blocks iam users access grant <userId> [--roles a,b] [--permissions a,b] [--organization-id] [--dry-run] [--yes] [--json]` | Grants roles/permissions/org access (requires at least one of `--roles`/`--permissions`). A non-empty list **replaces** that organization's current list; an omitted one is kept. The dry-run prints `current` -- pass the complete set the user should end up with. |
+| `blocks iam users access grant <userId> [--roles a,b] [--permissions a,b] [--organization-id] [--dry-run] [--yes] [--json]` | Grants roles/permissions/org access (requires at least one of `--roles`/`--permissions`). A non-empty list **replaces** that organization's current list; an omitted one is kept. A value that parses to an empty list (`--roles ","`, same for `--permissions`) is refused with `empty_list_flag` before any request, and `--roles ""` counts as omitted: a list can't be cleared to empty from the CLI, so at least one role or permission stays. The dry-run prints `current` -- pass the complete set the user should end up with. |
 | `blocks iam users access revoke <userId> [--organization-id] [--dry-run] [--yes] [--json]` | Revokes org access for a user. |
+
+Failure codes of these mutations:
+
+| Code | When | Next step |
+|---|---|---|
+| `user_already_member` | `users create` for an email that is already a member of the organization; nothing is created or changed. | Find the user with `blocks iam users exists <email> --json`, then set their roles with `access grant`. |
+| `default_organization_required` | `users activate` or `users deactivate` run outside the Default organization (either one changes the account in every organization). | Run it from the Default organization, or remove the user from one organization with `access revoke <userId> --organization-id <id>`. |
+| `access_grant_not_allowed` | `access grant` asks for roles or permissions your role may not give this user. | Ask an admin whose role is above the roles being granted. |
+| `empty_list_flag` | `access grant` with a `--roles`/`--permissions` value that parses to an empty list. | Pass the full non-empty set; to take the user out of the organization, use `access revoke`. |
+| `permission_required` | Your role in the root project lacks the command's `blocks-iam::iam::*` permission: `create-users`, `update-user-profiles`, `activate-users`, `deactivate-users`, `manage-user-roles` (grant) or `revoke-user-access` (revoke). The message names the one needed. | Have an admin of the root project add that permission to your role, then `blocks login` again so the token carries it. |
 
 Command segments joined by a space also accept a colon
 (`iam:users:access:grant` etc.); both forms resolve to the same handler. Use

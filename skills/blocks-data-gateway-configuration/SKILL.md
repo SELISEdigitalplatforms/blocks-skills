@@ -311,6 +311,8 @@ A lookup rule checks whether a field of the record exists in a field of another 
 - **Deny policies:** a lookup rule in a deny policy (`isAllowPolicy: false`) is never resolved, and the request is refused; the server also refuses to save such a policy. Use lookups in allow policies only.
 - **Cost:** each distinct lookup is one database query per request. Keep lookups few and filtered.
 
+`blocks data validate` and `data rules deploy` (including its `--dry-run`) refuse three lookup mistakes locally, before the rules are sent: an `EXISTS_IN`/`NOT_EXISTS_IN` rule with no `reference.schemaName` (or an empty `reference.fieldName` when one is set), an operator that is not a known name or number, and a lookup rule in a deny policy. Whether the target schema and field exist and fit the left field is checked by the server only, so a file that validates can still be refused at deploy.
+
 ### Safety rules
 
 - **Never set `accessLevel: 3` (Custom) without an allow policy for that operation in the same deploy.** Custom with no policy refuses every signed-in caller.
@@ -340,7 +342,16 @@ blocks data validation delete <validationId> --dry-run --json
 blocks data validation delete <validationId> --yes --json
 ```
 
-`--type` accepts `notempty`, `regex`, `minlength`, `maxlength`, `lengthrange`, `equal`, `notequal`, `greaterthan`, `lessthan`, `greaterthanorequal`, `lessthanorequal`, `range` (hyphens and case are ignored, and the raw enum numbers below still work). `--value` is the pattern, bound, or comparison value; `--secondary-value` is the upper bound and is required for `lengthrange` and `range`. `--type notempty` takes no `--value`. Rules are active unless you pass `--is-active=false`.
+`--type` accepts `notempty`, `regex`, `minlength`, `maxlength`, `lengthrange`, `equal`, `notequal`, `greaterthan`, `lessthan`, `greaterthanorequal`, `lessthanorequal`, `range`, `reference`, `in`, `notin`, `minitems`, `maxitems`, `uniqueitems`, `notexistsin` (hyphens and case are ignored, and the raw enum numbers below still work). `--value` is the pattern, bound, or comparison value; `--secondary-value` is the upper bound and is required for `lengthrange` and `range`. `--type notempty` takes no `--value`. Rules are active unless you pass `--is-active=false`.
+
+What the seven list and lookup types take:
+
+- **`reference`, `notexistsin`:** the target schema's name in `--value`, and optionally the target field in `--secondary-value` (`ItemId` when omitted). `reference` requires the value to exist in that field; `notexistsin` requires it not to.
+- **`in`, `notin`:** a comma-separated `--value` (`--value draft,active`), sent as a list of strings. For numeric items, pass the rule in a `validations` array instead.
+- **`minitems`, `maxitems`:** a whole number of 0 or more in `--value`, for a list field.
+- **`uniqueitems`:** no `--value`; the list's items must not repeat.
+
+`--evaluation-version 0|1|2|3` sets how a rule is evaluated: `0` legacy, `1` list items are checked one by one, `2` deleted reference targets don't count, `3` `notempty` also fails when an insert leaves the property out. A rule built from the flags gets `3` when you don't pass one, the same as the console; pass `--evaluation-version 0` to keep the legacy behaviour. A rule in a `validations` array (`--body`/`--file`) is sent as written: it keeps whatever `evaluationVersion` it carries, and none is added.
 
 **Several rules on one field** still need a `validations` array via `--body`/`--file`. Prefer `--file`: inline JSON is shell-dependent, and in PowerShell the documented `--body '{"a":1}'` form loses its double quotes before the CLI sees it. The CLI now detects that and says so, but a file avoids the problem on every platform.
 
@@ -352,7 +363,7 @@ blocks data validation save --schema-id <schemaId> --field-name email --file rul
 
 If a save reports `gatewayReload.ok: false`, the rules were stored and only the reload failed. Run `blocks data reload --yes`; do not re-run the save.
 
-`type` inside a `validations` entry is the Data Gateway's `ValidationType` enum, zero-based in declaration order — `0` NotEmpty, `1` Regex, `2` MinLength, `3` MaxLength, `4` LengthRange, `5` Equal, `6` NotEqual, `7` GreaterThan, `8` LessThan, `9` GreaterThanOrEqual, `10` LessThanOrEqual, `11` Range. `value` is interpreted per type: a pattern for `1`, a number for the length and comparison types, a range for `4`/`11`.
+`type` inside a `validations` entry is the Data Gateway's `ValidationType` enum, zero-based in declaration order — `0` NotEmpty, `1` Regex, `2` MinLength, `3` MaxLength, `4` LengthRange, `5` Equal, `6` NotEqual, `7` GreaterThan, `8` LessThan, `9` GreaterThanOrEqual, `10` LessThanOrEqual, `11` Range, `12` Reference, `13` In, `14` NotIn, `15` MinItems, `16` MaxItems, `17` UniqueItems, `18` NotExistsIn. `value` is interpreted per type: a pattern for `1`, a number for the length, comparison and item-count types, a range for `4`/`11`, a schema name for `12`/`18`, a list for `13`/`14`.
 
 The separate `--schema-type` flag on the `data schema *` commands is a *different* enum with no zero: `1` Entity, `2` Dto.
 
