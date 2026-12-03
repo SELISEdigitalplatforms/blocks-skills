@@ -41,7 +41,7 @@ sed -n 's/^skill_fronts=//p'       "$STAMP_FILE" | tr ' ' '\n' | sed '/^$/d' > "
 sed -n 's/^instruction_fronts=//p' "$STAMP_FILE" | tr ' ' '\n' | sed '/^$/d' > "$TMP/instruction-fronts.txt"
 ```
 
-A stamp written before the front-door lines existed has no `agents=`, `skill_fronts=`, or `instruction_fronts=`; that is the old `.codex` layout, and it goes through [migrate-codex.md](migrate-codex.md) instead.
+A stamp written before the front-door lines existed has no `agents=`, `skill_fronts=`, or `instruction_fronts=`, so the three lists come out empty. That is not the old `.codex` layout, which [Step 0](step-0-ask.md) identifies by `.codex/skills/.blocks-skills-source` alone. An `.agents/skills/` stamp without the lines is a normal re-run ([update.md](update.md)): Step 0 detects the agents from scratch, [Step 5](step-5-stubs.md) writes their fronts, and this step writes the missing lines. Don't use the in-place rewrite below on such a stamp: it only replaces lines that are already there.
 
 To change only the front-door lines — leaving the commit lines and the skill list exactly as they are — rewrite those three lines in place:
 

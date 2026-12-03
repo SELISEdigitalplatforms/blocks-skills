@@ -16,7 +16,7 @@ Everything here goes through `blocks`. Never a raw `fetch`/`curl` against a Bloc
 ## When to use
 
 - The user mentions SELISE Blocks and their login/project/app state is unknown.
-- A command failed with `not_logged_in`, `project_not_selected`, `api_auth_failed`, or `refresh_token_rejected`.
+- A command failed with `not_logged_in`, `project_not_selected`, `api_auth_failed`, or `refresh_token_rejected`, or a session refresh failed with `organization_disabled` or `refresh_temporarily_unavailable`.
 - The user wants to build on Blocks and has not said where they are starting from.
 - The user handed you an `x-blocks-key` and expects you to pick that project up.
 - The user asks to log the CLI out of Blocks or clear the current CLI session.
@@ -25,7 +25,7 @@ Once the CLI is logged in, a project is selected, and the user is asking for a s
 
 ## State detection — probe, don't interrogate
 
-Minimum CLI version: `0.11.0`. Every Blocks skill is checked against this version of `blocks` or newer; an older CLI is missing commands and flags they cite.
+Minimum CLI version: `0.12.0`. Every Blocks skill is checked against this version of `blocks` or newer; an older CLI is missing commands and flags they cite.
 
 Run all four before asking the user anything. None of them mutates, and none prints a token value. (`npm view` is a public registry lookup; if it fails offline, continue without the comparison.)
 
@@ -161,6 +161,7 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 - **`--dry-run` before `--yes` on every cloud mutation.** Show the user the exact action, then wait for approval. Never add `--yes` to a call they have not approved.
 - **Never expose secrets, tokens, refresh tokens, client secrets, cookies, JWTs, or passwords** — not in output, not in files, not in commits.
 - **Never invent a project key, domain, API URL, or client id.** If you cannot read it from a command, ask.
+- **Service contracts come from the published OpenAPI files, not memory.** To check a request or response shape, read `https://api.seliseblocks.com/<service>/v4/swagger/<doc>/swagger.json`: `<service>/<doc>` is `data/data`, `localization/localization`, `iam/v1` or `release/v1` (checked 2026-12-02; for data and localization the `v1` document is the whole platform's, not the service's). The files carry `info.version: v1` and no revision, so cite the date you read one. Reading a contract is not calling the service: calls still go through the CLI or SDK.
 - **Treat a GraphQL response carrying an `errors` array as a failure** even when the HTTP status is 200.
 - **An unknown command or flag usually means the CLI is outdated.** Compare `blocks --version` against `npm view @seliseblocks/cli-os version` before working around it.
 - **Run CLI commands sequentially per config directory.** Authentication transitions are mutex-protected; parallel invocations can fail with `auth_transition_busy`.
@@ -170,6 +171,8 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 | Code | Fix |
 |---|---|
 | `not_logged_in`, `refresh_token_rejected` | Local: `blocks login --account <account>`; Studio: require bootstrap or explicitly supported device approval |
+| `organization_disabled` | Not a login problem: the user's organization is disabled. Ask an admin (or support) to enable it, or select another project with `blocks use <tenantId>`; don't run `blocks login`. The stored refresh token is kept. |
+| `refresh_temporarily_unavailable` | The identity provider couldn't check the organization right now. Retry `blocks auth refresh` (or the command) later; the stored token is kept, so don't log in again. |
 | `account_not_configured` | Run `blocks login --account <account>` in the same resolved config store; never borrow another account |
 | `account_not_selected` | Pass `--account <account>` or log in that named account; never choose one silently |
 | `account_session_suspended` | Run `blocks deselect` before the account-only operation, then reselect when needed |

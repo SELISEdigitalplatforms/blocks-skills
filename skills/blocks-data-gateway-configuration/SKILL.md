@@ -49,6 +49,12 @@ Pulling before editing avoids clobbering schema changes someone else made in the
 
 1. **Pull current state** (above), so local files reflect the project.
 2. **Edit** the relevant JSON file(s) under `blocks/data/schemas/` — add/rename fields, change types, add a new schema file. This is plain file editing; there's no *file-oriented* CLI subcommand for individual field edits (`data schema push` always sends the whole schema), you edit the JSON directly. (`data schema fields` exists as a raw API alternative that adds/updates fields on an existing schema without touching the local file — see "More granular Schema commands" below — but for the local-file workflow described here, just edit the JSON.)
+
+   **`collectionName` is required for an Entity schema** (`schemaType` `1`): a top-level `collectionName` of 1–50 characters, letters, digits and underscore only, not starting with a digit, and unique in the project. Dto schemas (`schemaType` `2`) don't need one. `data validate` does not check it today, so a schema file without it validates and dry-runs cleanly and then fails at push with `Collection_Name_Is_Required`. Add it before pushing:
+
+   ```json
+   { "schemaName": "Invoice", "collectionName": "Invoices", "schemaType": 1, "fields": [ { "name": "amount", "type": "Float", "isArray": false } ] }
+   ```
 3. **Validate locally, no API call:**
    ```bash
    blocks data validate --json
@@ -113,6 +119,36 @@ blocks data reload --yes --json
 - `policyType`: `0` row-level (RLS), `1` column-level (CLS, needs `fieldNames`).
 - `accessLevel`: `0` Inherited, `1` User, `2` Public, `3` Custom (Custom = governed by your policies).
 
+**What the levels and policy fields mean at run time:**
+
+- **`1` User** admits any authenticated caller of this project, a signed-in user or a client credential (machine-to-machine), that sends the project's key. It checks no role and no policy, so every such caller reaches every row. Use `3` Custom with policies when access depends on who the caller is.
+- **Several values in one `staticValue`.** For `IN` / `NOT_IN`, a string `staticValue` holds several values separated by commas (`"admin,manager"`); spaces around them are trimmed. `EQUAL` / `NOT_EQUAL` split a comma value the same way, so a value containing a comma cannot be matched literally. With a list claim such as `Roles` on the left, `IN` matches when any of the caller's roles is in the list.
+- **Write (`operation: 1`, create) row rules can only test the caller.** Only conditions that compare token claims (`Roles`, `UserId`, …) with a static value or another claim (`leftSource: 0` with `rightSource: 0` or `2`) decide. A condition with a record field on either side (`leftSource: 1` or `rightSource: 1`) is not checked against the new record, and an `OR` group that contains one always passes. Don't rely on field conditions in create row rules; enforce field values with column (`policyType: 1`) rules, which do check the record as stored, or with validation rules.
+
+Worked example: a READ row rule where admins and managers see every Invoice row and everyone else only their own, as one `OR` group (`leftSource`/`rightSource`: `0` token claim, `1` record field, `2` static value; `operator`: `0` EQUAL, `8` IN):
+
+```json
+{
+  "security": [
+    { "schemaName": "Invoice", "operation": 0, "policyType": 0, "accessLevel": 3, "fieldNames": [] }
+  ],
+  "policies": [
+    {
+      "schemaName": "Invoice", "policyName": "InvoiceReadOwnOrManager", "policyType": 0, "operation": 0,
+      "isAllowPolicy": true, "priority": 0, "fieldNames": [],
+      "ruleGroup": {
+        "logicalOperator": 1,
+        "rules": [
+          { "leftSource": 0, "leftOperand": "Roles", "operator": 8, "rightSource": 2, "staticValue": "admin,manager" },
+          { "leftSource": 1, "leftOperand": "CreatedBy", "operator": 0, "rightSource": 0, "rightOperand": "UserId" }
+        ],
+        "nestedGroups": []
+      }
+    }
+  ]
+}
+```
+
 `rules deploy` (and `--dry-run`, `data validate`, `data sync`) checks these entries before anything is sent, and fails without writing anything if a `schemaName` doesn't exist in the project yet.
 
 For a single policy without touching the rest of `rules.json`, use the granular commands instead of a full pull/edit/deploy round-trip:
@@ -124,6 +160,164 @@ blocks data rules policy delete <itemId> --yes --json
 ```
 
 There's no single-policy `create`/`update` command — those go through `data rules deploy` (it POSTs new policies and PUTs existing ones from `rules.json`).
+
+### Policy entries (`policies[]`)
+
+Never fall back to **User** access when the user asked for "only their own records" or "only admins". Write a policy. Each entry in `policies`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schemaName` | string | The schema the policy guards, resolved by name in the destination project (like `security` entries). |
+| `policyName` | string | With `schemaName`, the policy's identity: `data rules deploy` updates the existing policy with the same pair, otherwise creates one. |
+| `policyDescription` | string | Free text. |
+| `policyType` | int | `0` RLS (which rows), `1` CLS (which fields, listed in `fieldNames`). |
+| `operation` | int | `0` READ, `1` WRITE, `2` EDIT, `3` DELETE, `4` ALL. Write one policy per operation: ALL does not apply the same way to every operation (RLS writes, edits and deletes ignore it). |
+| `fieldNames` | string[] | CLS: the fields controlled. RLS: may stay `[]`. |
+| `ruleGroup` | object | The conditions (grammar below). |
+| `priority` | int | Default `0`. Higher is evaluated first. |
+| `isAllowPolicy` | bool | Default `true`: grants access when the conditions match. `false` is a deny: when its conditions match, the request is refused. |
+
+A caller gets access to an operation when at least one allow policy for it grants access and no matching deny refuses it.
+
+`operation` and `policyType` are sent only when a policy is **created**; a later deploy of the same `schemaName` + `policyName` updates the other fields and keeps the old ones. To change either, deploy it under a new `policyName` and remove the old one with `data rules policy delete`.
+
+`data rules pull` rewrites `rules.json` with `policies` only. Pull before you add `security` entries, or add them back afterwards.
+
+### `ruleGroup` grammar
+
+```json
+{ "logicalOperator": 0, "rules": [], "nestedGroups": [] }
+```
+
+- `rules` holds rule objects, `nestedGroups` holds more groups of the same shape. `logicalOperator`: `0` AND, `1` OR. It combines the group's `rules` and `nestedGroups`; nest groups for expressions such as `(A AND B) OR C`.
+- A **rule**: `{ "leftSource", "leftOperand", "operator", "rightSource", "rightOperand", "rightOperands", "staticValue", "description", "reference" }`. Only the fields its operator uses are needed.
+- **Sources** (`leftSource`, `rightSource`): `0` AUTH (the caller), `1` SCHEMA_FIELD (a field of the record), `2` STATIC_VALUE (`staticValue`).
+  - AUTH operands (case-insensitive): `UserId`, `Email`, `Roles`, `Permissions`, `TenantId`, and `OrganizationId`. Any other name is refused when the policy is deployed. A rule whose AUTH value the caller lacks never grants.
+  - SCHEMA_FIELD operands are field names, including system fields such as `CreatedBy` (the creating user's id) and `ItemId`.
+  - `rightOperand` names the AUTH value or field on the right; `staticValue` holds the value when `rightSource` is `2`. `rightOperands` is an optional list form for field (or `IN` / `NOT_IN` list) right sides; none of the examples here need it.
+
+| # | Operator | Right side |
+|---|---|---|
+| 0 | `EQUAL` | one value |
+| 1 | `NOT_EQUAL` | one value |
+| 2 | `GREATER_THAN` | one value |
+| 3 | `GREATER_THAN_OR_EQUAL` | one value |
+| 4 | `LESS_THAN` | one value |
+| 5 | `LESS_THAN_OR_EQUAL` | one value |
+| 6 | `CONTAIN` | one value; with several values the left side must contain **all** of them |
+| 7 | `NOT_CONTAIN` | one or several values; matches when the left side contains none of them |
+| 8 | `IN` | several values; matches when the left side (or any of its values) is one of them |
+| 9 | `NOT_IN` | several values |
+| 10 | `START_WITH` | one string |
+| 11 | `END_WITH` | one string |
+| 12 | `IS_NULL` | none (right side ignored) |
+| 13 | `IS_NOT_NULL` | none (right side ignored) |
+| 14 | `REGEX` | a pattern |
+| 15 | `EXISTS_IN` | none; needs `reference` (see cross-schema lookups below) |
+| 16 | `NOT_EXISTS_IN` | none; needs `reference` |
+
+**Roles:** for one role use `CONTAIN` (`6`) on `Roles` with the role as `staticValue`. For "any of several roles" use `IN` (`8`) with the roles as the list; `CONTAIN` with several roles requires the caller to have **all** of them.
+
+### Example: owner-only READ
+
+Users read only the rows they created. Set READ to Custom and add one allow policy for READ, in the same deploy:
+
+```json
+{
+  "security": [
+    { "schemaName": "Invoice", "operation": 0, "policyType": 0, "accessLevel": 3, "fieldNames": [] }
+  ],
+  "policies": [
+    {
+      "schemaName": "Invoice",
+      "policyName": "owner-read",
+      "policyDescription": "Users read only the invoices they created",
+      "policyType": 0,
+      "operation": 0,
+      "fieldNames": [],
+      "priority": 0,
+      "isAllowPolicy": true,
+      "ruleGroup": {
+        "logicalOperator": 0,
+        "rules": [
+          { "leftSource": 1, "leftOperand": "CreatedBy", "operator": 0, "rightSource": 0, "rightOperand": "UserId" }
+        ],
+        "nestedGroups": []
+      }
+    }
+  ]
+}
+```
+
+### Example: role-gated WRITE
+
+Only users with the `admin` role create `Document` rows; READ stays at its current level. EDIT and DELETE are separate operations: lock them the same way if they should be admin-only too.
+
+```json
+{
+  "security": [
+    { "schemaName": "Document", "operation": 1, "policyType": 0, "accessLevel": 3, "fieldNames": [] }
+  ],
+  "policies": [
+    {
+      "schemaName": "Document",
+      "policyName": "admin-write",
+      "policyDescription": "Only admins create documents",
+      "policyType": 0,
+      "operation": 1,
+      "fieldNames": [],
+      "priority": 0,
+      "isAllowPolicy": true,
+      "ruleGroup": {
+        "logicalOperator": 0,
+        "rules": [
+          { "leftSource": 0, "leftOperand": "Roles", "operator": 6, "rightSource": 2, "staticValue": "admin" }
+        ],
+        "nestedGroups": []
+      }
+    }
+  ]
+}
+```
+
+For any of several roles: `{ "leftSource": 0, "leftOperand": "Roles", "operator": 8, "rightSource": 2, "staticValue": ["admin", "editor"] }`.
+
+Run both through the workflow above (`data validate`, `data rules deploy --dry-run`, then `data sync` or deploy + reload after approval); `data rules pull` reads them back.
+
+### Cross-schema lookups (`EXISTS_IN` / `NOT_EXISTS_IN`)
+
+A lookup rule checks whether a field of the record exists in a field of another schema, for example "read a `Project` only if the caller has a `Membership` row for it":
+
+```json
+{
+  "leftSource": 1, "leftOperand": "ItemId", "operator": 15,
+  "reference": {
+    "schemaName": "Membership",
+    "fieldName": "ProjectId",
+    "filter": {
+      "logicalOperator": 0,
+      "rules": [ { "leftSource": 1, "leftOperand": "UserId", "operator": 0, "rightSource": 0, "rightOperand": "UserId" } ],
+      "nestedGroups": []
+    }
+  }
+}
+```
+
+- **Left side:** a field of the record (`leftSource` `1`). `reference.fieldName` defaults to `ItemId`; it must hold the same kind of value as the left field.
+- **Where it looks:** only the caller's own project: an Entity schema of the project, wherever the project stores its data (Blocks-managed storage or its own data source), or the system schemas `User` and `Role`, which are the only system targets allowed. Never another project.
+- **It ignores the target's own policies.** The caller's policies on the target schema are **not** applied: the lookup sees every target row that matches `reference.filter`. Without a filter it sees **every** row, for example every `Membership` of every user. Always narrow it with a filter that compares a target field with an AUTH value (as above) or a fixed value. Filters take operators `0`–`14` only, no lookup inside a lookup.
+- **Fails closed:** the rule never matches when the caller lacks an AUTH value the filter uses, when the target or field is invalid, or when the lookup finds more than **5000** values.
+- **Empty answer:** `EXISTS_IN` never matches; `NOT_EXISTS_IN` always matches.
+- **Deny policies:** a lookup rule in a deny policy (`isAllowPolicy: false`) is never resolved, and the request is refused; the server also refuses to save such a policy. Use lookups in allow policies only.
+- **Cost:** each distinct lookup is one database query per request. Keep lookups few and filtered.
+
+`blocks data validate` and `data rules deploy` (including its `--dry-run`) refuse these mistakes locally, before the rules are sent: any rule with an unknown operator (name or number), an `EXISTS_IN`/`NOT_EXISTS_IN` rule without `reference.schemaName` or with an empty `reference.fieldName`, and a lookup rule in a deny policy. `data sync` meets these checks only at its rules step, after the schemas are pushed, so run `data validate` first. Whether the target schema and field exist and fit the left field is checked by the server only, so a file that validates can still be refused at deploy.
+
+### Safety rules
+
+- **Never set `accessLevel: 3` (Custom) without an allow policy for that operation in the same deploy.** Custom with no policy refuses every signed-in caller.
+- **Never "fix" a lockout or a policy error by switching to Public (`2`).** Public opens the operation to anonymous callers, with no sign-in; use it only when the user explicitly asks for public data.
+- **Impersonated tokens bypass every data-access policy and lookup.** The CLI works with an impersonated project token, so anything it reads or writes ignores your policies. Check a policy by signing in to the app as real users (for example one with the `admin` role and one without), never with an impersonated token, which would see everything and make the check pass falsely.
 
 ## Workflow: field-level validation rules
 
@@ -148,7 +342,16 @@ blocks data validation delete <validationId> --dry-run --json
 blocks data validation delete <validationId> --yes --json
 ```
 
-`--type` accepts `notempty`, `regex`, `minlength`, `maxlength`, `lengthrange`, `equal`, `notequal`, `greaterthan`, `lessthan`, `greaterthanorequal`, `lessthanorequal`, `range` (hyphens and case are ignored, and the raw enum numbers below still work). `--value` is the pattern, bound, or comparison value; `--secondary-value` is the upper bound and is required for `lengthrange` and `range`. `--type notempty` takes no `--value`. Rules are active unless you pass `--is-active=false`.
+`--type` accepts `notempty`, `regex`, `minlength`, `maxlength`, `lengthrange`, `equal`, `notequal`, `greaterthan`, `lessthan`, `greaterthanorequal`, `lessthanorequal`, `range`, `reference`, `in`, `notin`, `minitems`, `maxitems`, `uniqueitems`, `notexistsin` (hyphens and case are ignored, and the raw enum numbers below still work). `--value` is the pattern, bound, or comparison value; `--secondary-value` is the upper bound and is required for `lengthrange` and `range`. `--type notempty` takes no `--value`. Rules are active unless you pass `--is-active=false`.
+
+What the seven list and lookup types take:
+
+- **`reference`, `notexistsin`:** the target schema's name in `--value`, and optionally the target field in `--secondary-value` (`ItemId` when omitted).
+- **`in`, `notin`:** a comma-separated `--value` (`--value draft,active`), sent as a list of strings. For numeric items, pass the rule in a `validations` array instead.
+- **`minitems`, `maxitems`:** a whole number of 0 or more in `--value`.
+- **`uniqueitems`:** no `--value`.
+
+`--evaluation-version 0|1|2|3` sets how a rule is evaluated: `0` legacy, `1` list items are checked one by one, `2` deleted reference targets don't count, `3` `notempty` also fails when an insert leaves the property out. A rule built from the flags gets `3` when you don't pass one, the same as the console; pass `--evaluation-version 0` to keep the legacy behaviour. A rule in a `validations` array (`--body`/`--file`) is sent as written: it keeps whatever `evaluationVersion` it carries, and none is added. Passing `--evaluation-version` together with a `validations` array is refused (`validation_rules_conflict`); set `evaluationVersion` on each rule instead.
 
 **Several rules on one field** still need a `validations` array via `--body`/`--file`. Prefer `--file`: inline JSON is shell-dependent, and in PowerShell the documented `--body '{"a":1}'` form loses its double quotes before the CLI sees it. The CLI now detects that and says so, but a file avoids the problem on every platform.
 
@@ -160,7 +363,7 @@ blocks data validation save --schema-id <schemaId> --field-name email --file rul
 
 If a save reports `gatewayReload.ok: false`, the rules were stored and only the reload failed. Run `blocks data reload --yes`; do not re-run the save.
 
-`type` inside a `validations` entry is the Data Gateway's `ValidationType` enum, zero-based in declaration order — `0` NotEmpty, `1` Regex, `2` MinLength, `3` MaxLength, `4` LengthRange, `5` Equal, `6` NotEqual, `7` GreaterThan, `8` LessThan, `9` GreaterThanOrEqual, `10` LessThanOrEqual, `11` Range. `value` is interpreted per type: a pattern for `1`, a number for the length and comparison types, a range for `4`/`11`.
+`type` inside a `validations` entry is the Data Gateway's `ValidationType` enum, zero-based in declaration order — `0` NotEmpty, `1` Regex, `2` MinLength, `3` MaxLength, `4` LengthRange, `5` Equal, `6` NotEqual, `7` GreaterThan, `8` LessThan, `9` GreaterThanOrEqual, `10` LessThanOrEqual, `11` Range, `12` Reference, `13` In, `14` NotIn, `15` MinItems, `16` MaxItems, `17` UniqueItems, `18` NotExistsIn. `value` is interpreted per type: a pattern for `1`, a number for the length, ordering and item-count types (`5`/`6` compare against the field's own type), a range for `4`/`11`, a schema name for `12`/`18`, a list for `13`/`14`.
 
 The separate `--schema-type` flag on the `data schema *` commands is a *different* enum with no zero: `1` Entity, `2` Dto.
 

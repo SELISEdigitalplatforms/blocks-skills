@@ -5,10 +5,17 @@ Part of the [BOOTSTRAP.md](../BOOTSTRAP.md) runbook. Previous: [Step 6](step-6-s
 Run these and confirm each; report any failure rather than declaring success. Checking an install outside a full run? Rebuild the `$TMP` lists first — [Step 6](step-6-stamp.md#reading-an-existing-stamp) shows how.
 
 ```bash
+# every installed skill is in .agents/skills; anything else there is the project's own, not a failure
+while IFS= read -r s; do
+  [ -n "$s" ] || continue
+  test -f ".agents/skills/$s/SKILL.md" || echo "MISSING SKILL: $s"
+done < "$TMP/install.txt"
+find .agents/skills -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \; | sort | comm -13 <(sort "$TMP/install.txt") - | sed 's/^/NOTE: not a Blocks skill: /'
+
 # every front dir lists exactly the installed skills, and every stub's target exists
 while IFS= read -r front; do
   [ -n "$front" ] || continue
-  diff <(ls .agents/skills | grep -v '^\.') <(ls "$front") || echo "FRONT MISMATCH: $front"
+  diff <(sort "$TMP/install.txt") <(ls "$front" | sort) || echo "FRONT MISMATCH: $front"
   for f in "$front"/*/SKILL.md; do
     s=$(basename "$(dirname "$f")")
     test -f ".agents/skills/$s/SKILL.md" || echo "BROKEN POINTER: $front/$s"
@@ -17,11 +24,12 @@ while IFS= read -r front; do
 done < "$TMP/skill-fronts.txt"
 
 # markers: exactly one start AND one end in AGENTS.md and every pointer file — an unpaired or
-# duplicated end marker makes the next run's block replacement overwrite the wrong range
+# duplicated end marker makes the next run's block replacement overwrite the wrong range.
+# Match the whole comment: the AGENTS.md header names `blocks-skills:end` in its text.
 for f in AGENTS.md $(cat "$TMP/instruction-fronts.txt"); do
-  st=$(grep -c 'blocks-skills:start' "$f"); en=$(grep -c 'blocks-skills:end' "$f")
+  st=$(grep -c '<!-- blocks-skills:start -->' "$f"); en=$(grep -c '<!-- blocks-skills:end -->' "$f")
   [ "$st" = 1 ] && [ "$en" = 1 ] || echo "MARKER ERROR in $f: start=$st end=$en (want 1/1)"
-  grep -n 'blocks-skills:start\|blocks-skills:end' "$f" | head -2   # start must precede end
+  grep -n '<!-- blocks-skills:start -->\|<!-- blocks-skills:end -->' "$f" | head -2   # start must precede end
 done
 
 # no source-only marker leaked into the target

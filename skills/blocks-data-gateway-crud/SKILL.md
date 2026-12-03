@@ -11,6 +11,8 @@ Once a schema exists and has been reloaded via the blocks-data-gateway-configura
 
 Prerequisite: a project selected via `blocks use` and an app scaffolded with `blocks new web <name> ...`. If either is missing, run the blocks-bootstrap skill first.
 
+Which records a signed-in user may read or change is decided by the schema's access levels and data-access policies, not by this SDK code: for owner-only or role-based access, write the policies with the blocks-data-gateway-configuration skill (its "Workflow: data-access policies / schema security" section).
+
 ## Use the Existing Client
 
 The scaffold creates one `createBlocksClient()` call in `src/lib/blocks/client.ts`:
