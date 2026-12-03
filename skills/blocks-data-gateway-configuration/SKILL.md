@@ -351,6 +351,8 @@ What the seven list and lookup types take:
 - **`minitems`, `maxitems`:** a whole number of 0 or more in `--value`.
 - **`uniqueitems`:** no `--value`.
 
+A value the type can't use stops with `invalid_validation_value`, and a value passed to a type that takes none (`notempty`, `uniqueitems`) with `unexpected_validation_value`, both before anything is sent.
+
 `--evaluation-version 0|1|2|3` sets how a rule is evaluated: `0` legacy, `1` list items are checked one by one, `2` deleted reference targets don't count, `3` `notempty` also fails when an insert leaves the property out. A rule built from the flags gets `3` when you don't pass one, the same as the console; pass `--evaluation-version 0` to keep the legacy behaviour. A rule in a `validations` array (`--body`/`--file`) is sent as written: it keeps whatever `evaluationVersion` it carries, and none is added. Passing `--evaluation-version` together with a `validations` array is refused (`validation_rules_conflict`); set `evaluationVersion` on each rule instead.
 
 **Several rules on one field** still need a `validations` array via `--body`/`--file`. Prefer `--file`: inline JSON is shell-dependent, and in PowerShell the documented `--body '{"a":1}'` form loses its double quotes before the CLI sees it. The CLI now detects that and says so, but a file avoids the problem on every platform.

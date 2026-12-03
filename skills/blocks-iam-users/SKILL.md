@@ -97,7 +97,7 @@ Mutations — every one supports `--dry-run` (print the request body and exit, n
 
 | Command | What it does |
 |---|---|
-| `blocks iam users create --email <e>\|--user-name <n> [--first-name] [--last-name] [--password] [--phone-number] [--organization-id] [--roles a,b] [--permissions a,b] [--body '<json>'\|--file <path>] [--dry-run] [--yes] [--json]` | Invites/provisions a user. |
+| `blocks iam users create --email <e>\|--user-name <n> [--first-name] [--last-name] [--password] [--phone-number] [--organization-id] [--roles a,b] [--permissions a,b] [--no-send-mail] [--no-notify-user] [--body '<json>'\|--file <path>] [--dry-run] [--yes] [--json]` | Invites/provisions a user. `--no-send-mail` stops the activation mail for a brand-new account (IAM reads `sendMail` there; `notifyUser: false` alone never stopped it); `--no-notify-user` covers an existing account being added to the organization. Both win over the same keys in `--body`/`--file` and show in `--dry-run`. |
 | `blocks iam users update <id> [--first-name] [--last-name] [--phone-number] [--organization-id] [--body '<json>'\|--file <path>] [--dry-run] [--yes] [--json]` | Edits an IAM profile's fields. The endpoint is a sparse patch: omitted fields are kept, `""` via `--body` clears one. `--roles`/`--permissions`/MFA fields are rejected here (the endpoint ignores them) -- use `access grant` and the MFA commands. |
 | `blocks iam users activate <userId> --reason <text> [--dry-run] [--yes] [--json]` | Restores access for a previously deactivated account. `--reason` is required (IAM records it); without it the command stops with `reason_required`. `deactivate` takes no reason. |
 | `blocks iam users deactivate <userId> [--dry-run] [--yes] [--json]` | Removes access without deleting the record. |

@@ -163,6 +163,7 @@ Deliberately excluded from this composed command: `mfa config save`. That's the 
 
 ## Gotchas
 
+- **`totp_unavailable`** from `mfa totp setup`, `totp verify-setup`, `totp enable` or `mfa verify` means IAM can't read the TOTP secret store (Blocks Secrets) for this project — a platform/configuration problem, not a wrong code; don't make the user retry codes.
 - **`config`/`saveConfig` (SDK) and `mfa config get`/`config save` (CLI) are tenant policy, not a user's enrollment state.** Don't call these expecting to see or change one user's MFA status — that's every other method/command in this file. Reading policy needs `blocks-iam::iam::mfa-configs` and writing it `blocks-iam::iam::mutate-mfa-configs`, so an ordinary end user cannot fetch it from an app.
 - **Every `mfa` CLI command is project-scoped and impersonation-only**, same rule as the rest of the project-scoped CLI surface — `blocks use <tenantId>` first, or commands fail with `project_not_selected`.
 - **The CLI's self-service commands act on the CLI operator's own identity** inside the selected tenant, resolved from the impersonated token. `blocks mfa totp enable` enrolls *you*, not a customer. There is no CLI path to enroll someone else — that has to happen in the app, as that user.
