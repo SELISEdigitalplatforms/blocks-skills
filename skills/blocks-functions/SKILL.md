@@ -1,122 +1,139 @@
 ---
 name: blocks-functions
-description: "Serverless Node functions on Blocks Logic: write the handler (index.js + package.json), save/test/deploy with `blocks logic function *`, then call it from app code with the SDK's `blocksClient.logic.functions.call()/invoke()` or from a workflow `function` step. Covers triggers (HTTP methods, Public vs Token, sync vs async), variables and `{{secret.<id>}}` references, runs/logs/replay, and the fixed 30 s / 128 MB limits. Use for custom backend code an app or webhook calls, not for event graphs (blocks-workflow) or third-party API passthrough (blocks-proxy)."
+description: "Backend code on the Blocks OS Function App: all of a project's functions are one TypeScript workspace (functions/<id>.ts + .blocks/functions/<id>.json) you pull, edit, push and deploy with `blocks logic function *`; who may call (Public, Signed-in, Restricted + role grants), config and secrets, runs/logs/events, rollback. Call it from app code with `blocksClient.logic.functions.call()/invoke()` or from a workflow `function` step. Not for event graphs (blocks-workflow) or third-party API passthrough (blocks-proxy)."
 ---
 
 When invoking a project-scoped `blocks` command, either use the resolved account's saved selection or pass `--project <tenantId>` for that one command without changing saved state. `--project` applies to CLI commands only, never SDK calls.
 
 # Blocks Functions
 
-A **function** is a Node 24 ES module the platform runs in a sandbox on demand. The tenant writes the handler; Blocks builds an image, runs it per call, and records every run with its logs. Two surfaces:
+All functions of a project are **one TypeScript app** (the Blocks OS Function App). Its code lives in a git-like workspace on the platform. Each user edits their own **draft**. A **commit** saves the draft, and a **deploy** builds every function of a commit at once. There are two surfaces:
 
-- **CLI — `blocks logic function *`** — authoring and operating: create, save source and settings, test, deploy, inspect runs and logs, replay, cancel, delete. **No SDK equivalent.**
-- **SDK — `blocksClient.logic.functions.*`** — calling a *deployed* function from app code: `call()`, `invoke()`, `invokeRaw()` (streaming), `waitForResult()`, `url()`.
+- **CLI: `blocks logic function *`** for writing and operating: pull/push the workspace, create functions, settings, access, deploy, rollback, runs, logs, events, config and secrets. **There is no SDK equivalent.**
+- **SDK: `blocksClient.logic.functions.*`** for calling a *deployed* function from app code: `call()`, `invoke()`, `invokeRaw()` (streaming), `url()`.
 
-For CLI work, use blocks-bootstrap first when account or project context is unknown.
+For CLI work, use blocks-bootstrap first when the account or project context is unknown. Reading needs the `blocks-logic::function::read` permission; changing needs `blocks-logic::function::manage`.
 
-**Local snapshot:** `blocks/logic/functions.json` lists the project's functions (summaries — no source), written by `blocks pull --only logic`. Read it before listing; check `_meta.tenantId` / `_meta.pulledAt`. The code itself comes from `blocks logic function export`.
+**Local snapshot:** `blocks/logic/functions.json` (written by `blocks pull --only logic`) lists the **live** functions with id, name, visibility, triggers, routes and access. It has no source. Read it before listing, and check `_meta.tenantId` / `_meta.pulledAt`. The code comes from `blocks logic function pull`.
 
-## Lifecycle — save is not deploy
+> CLI 0.12.0 and older drive the retired per-function sandbox (`save`, `test`, `versions`, `index.js` handlers). Those commands fail against Blocks OS now. If `blocks --version` is older than the minimum stated in blocks-bootstrap, upgrade first.
+
+## Workspace layout
+
+```text
+functions/[a/b/c/]<id>.ts            export default async function (input, ctx); at most 3 folders; the id is the file name, unique in the project
+.blocks/functions/<id>.json          settings: visibility, triggers, routes, access, tags, actions, limits
+middleware/<name>.ts                 before/after/error hooks, with .blocks/middleware/<name>.json (match by functions or tags)
+lib/**/<name>.ts                     shared code, imported as '@lib/<name>'
+init.ts                              onStart / onStop
+package.json                         npm packages
+```
+
+The handler contract, the settings file and the `ctx` rules are in [references/handler.md](references/handler.md). The full loop (create → pull → edit → push → deploy → invoke) is in [flows/author-test-deploy.md](flows/author-test-deploy.md).
+
+## Lifecycle: push is not deploy
 
 ```
-create ──► save (working copy) ──► test (runs saved code, no deploy) ──► deploy (new live version)
-                 ▲                                                            │
-                 └──────────── edit again: status shows isDirty ◄─────────────┘
+create / edit ──► push (your draft) ──► commit ──► deploy (build + live) ──► invoke / call
+                                                   ▲ deploy commits a changed draft itself
 ```
 
-- **Saving never changes what callers get.** The public URL and workflow steps run the *deployed* version until `deploy` succeeds. `isDirty: true` means saved code differs from the live version.
-- **Trigger settings are snapshotted at deploy.** Changing `--auth`, `--http-methods` or `--response-mode` takes effect on the next deploy, not on save.
-- A new function is a Draft: its URL answers 404 until the first deploy.
+- **Pushing and committing never change what callers get.** Callers get the **live commit** until a deploy succeeds. Settings (`set`, `create`) are files in the draft too, so they are not live until deploy. `access grant|revoke` and `config` / `secrets` / `pause` take effect at once.
+- **One deploy per project at a time.** `409 FN_DEPLOY_IN_PROGRESS` names the running deploy (`deploys wait|cancel <id>`). Builds per hour are capped (`429 FN_DEPLOY_RATE_LIMIT`; the same input and rollbacks do not count).
+- **`deploy` records the live commit in Blocks OS.** After `--no-wait`, always finish with `deploys wait <id>`, or the live commit is not recorded.
 
-The full author → test → deploy loop with a local directory is in [flows/author-test-deploy.md](flows/author-test-deploy.md). The handler contract (`input`, `ctx`, HTTP answers, streaming, warm sandboxes) is in [references/handler.md](references/handler.md).
+## CLI: by task
 
-## CLI — authoring and operating
-
-| Command | Use |
+| Task | Commands |
 |---|---|
-| `blocks logic function list [--search <s>] [--status draft\|live\|paused] [--sort name\|updated]` | Find functions; `isDirty`, `activeVersionNumber`, `runs24h`. |
-| `blocks logic function create --name <n> [--template minimal\|httpecho\|fetchtransform\|reusedconnection]` | New Draft seeded from a starter. Prints the `id` every other command takes. |
-| `blocks logic function export <id> --dir <path> [--force]` | Write `index.js`, `package.json`, `package-lock.json` (if any) and `function.json` locally. |
-| `blocks logic function save <id> --dir <path>` | Upload the directory as the working copy (read-merge-write — anything not supplied keeps its stored value). |
-| `blocks logic function save <id> --http-methods GET,POST --auth token --response-mode sync --var KEY=VALUE` | Change settings without touching source. |
-| `blocks logic function test <id> [--input '<json>']` | Run the **saved** code once. Real side effects; recorded as a Test run. |
-| `blocks logic function deploy <id> [--note <text>]` | Ship the saved code as a new version; waits for the image build. |
-| `blocks logic function url <id> [--path <sub>]` | Public URL, `xBlocksKey`, methods, auth mode, response mode, deployed or not. |
-| `blocks logic function runs [<id>] [--status failed] [--invoked-by http]` → `run <runId>` → `logs <runId>` | Debug: what ran, with which input, what it returned, what it logged. |
-| `blocks logic function replay <runId>` / `cancel <runId>` | Re-run a past input on the live version / stop a queued or running run. |
-| `blocks logic function versions <id>` / `source <id> <versionId>` / `build <buildId>` | Deployed history, a version's code, one image build's log. |
-| `blocks logic function audit <id>` / `limits` / `delete <id> [--force]` | Who changed what; the fixed profile; delete (refused while workflows use it unless `--force`). |
+| Code | `blocks logic function pull [--dir <d>]`, `push [--dry-run] [--force] [--delete-missing]`, `files`, `diff`, `commit [--message]`, `history [--path]`, `drop [--path]`, `merge`, `conflicts <path>`, `revert <commit-id>`, `export` / `import <file.zip>`, `types` |
+| Functions | `blocks logic function create <id> [--visibility restricted\|signed-in\|public] [--route "POST /quotes"] [--folder a/b]`, `delete <id>`, `settings <id>`, `set <id> …`, `list [--draft]` |
+| Who may call | `blocks logic function access show\|roles\|users <id>`, `access grant\|revoke <id> --role <slug>` |
+| Ship | `blocks logic function deploy [--message <m>] [--no-wait]`, `rollback`, `deploys list`, `deploys get <id> [--log]`, `deploys wait\|cancel <id>` |
+| App | `blocks logic function status`, `limits`, `rules`, `pause\|resume <id>` (or `--all`), `switches [--websockets on\|off] [--workflow-step on\|off]` |
+| Config and secrets | `blocks logic function config list\|set <key> <value>\|unset <key>\|status`, `secrets list\|allow <name>\|remove <name>` |
+| Debug | `blocks logic function runs list [--function <id>] [--status error]`, `runs get <request-id>`, `runs logs <request-id>`, `logs [--function] [--level error]`, `stats [--daily]`, `events list [--status failed]`, `events get\|replay\|delete <event-id>`, `events clear` |
+| Call | `blocks logic function invoke <id\|route/path> [--method] [--data '<json>'] [--as-impersonated]`, `url <id\|route/path>`, `send-action <id> --action <a> --payload '<json>'`, `run-schedule <id> [--index <n>]` |
 
-Every write (`create`, `update`, `save`, `deploy`, `replay`, `cancel`, `delete`) takes `--dry-run` first, then `--yes` after approval. `test` runs code but changes no configuration.
+Every write (`push`, `commit`, `drop`, `merge`, `revert`, `import`, `create`, `delete`, `set`, `access grant|revoke`, `deploy`, `rollback`, `deploys cancel`, `pause|resume`, `switches` with a flag, `config set|unset`, `secrets allow|remove`, `events replay|delete|clear`, `send-action`, `run-schedule`) takes `--dry-run` first, then `--yes` after the user approves. `invoke` runs real code with real side effects.
 
-### Settings `save` understands
+## Who may call a function
 
-- **`--http-methods GET,POST,PUT,PATCH,DELETE`** — verbs the URL answers; others get 405. `--http-enabled=false` turns the URL off (workflow steps still work); `--workflow-enabled=false` hides it from workflow steps.
-- **`--auth token`** (default) — callers need a Blocks bearer token for this project; narrow with `--roles a,b` / `--permissions a,b`. **`--auth public`** — anyone with the URL and the project's `x-blocks-key`. Where the platform enforces rate limits, a Public function gets 600 calls/min by default; set your own with `--requests-per-minute <n>` (1–100000, or `default`).
-- **`--response-mode async`** (default) — callers get 202 + `runId` + `pollToken` and collect the result. **`sync`** — the request is held (up to ~30 s) and the handler's return value *is* the HTTP response.
-- **`--var KEY=VALUE`** (repeatable) / **`--unset-var A,B`** — non-secret variables, read as `ctx.env.KEY`. A credential-looking name (`API_KEY`, `TOKEN`, `PASSWORD`, `Authorization`…) **must** hold a secret reference, `--var API_KEY={{secret.<secretId>}}`; a typed value is refused (`FUNCTION_FORBIDDEN_CONTENT`). Create the secret with blocks-secrets first and use its **id**. The function receives the real value, masked in logs.
-- **`--allow-install-scripts`** — let npm lifecycle scripts run at build (native packages like `bcrypt`, `sharp`).
-- `function.json` (from `export`) carries the same settings as JSON — `trigger`, `variables`, `outputActions`, `limits.requestsPerMinute` — and `save --dir` applies it.
+| Visibility | Caller needs | Set with |
+|---|---|---|
+| **Restricted** (default, stored as `private`) | A Blocks token of the project **and** a role that holds the function's IAM permission `fn::<id>::<8 random>` | `create <id>` or `set <id> --visibility restricted` creates that permission **with no roles**, so nobody can call until `access grant <id> --role <slug>` |
+| **Signed-in** | Any valid token of the project (a user or client credentials); no permission check | `--visibility signed-in` |
+| **Public** | Only the project key (`x-blocks-key`) | `--visibility public` |
 
-### Fixed limits — not configurable
+- A deploy is refused with `FN_PERMISSION_MISSING` while a Restricted function's permission is missing in IAM.
+- A role change reaches a caller only with a **new token**. An old one answers `FN_ACCESS_CHANGED` or `FN_FORBIDDEN`.
+- A webhook provider that cannot send a Blocks token needs a **Public** function. Verify the provider's signature inside the handler.
 
-`blocks logic function limits` reports them: **100 millicores, 128 MB, 30 s per run, 10 concurrent runs per function** (more queue, none refused), **2 attempts** (one retry after 5 s), 1 MB input, 5 MB result. A job longer than 30 s is not a function — fan it out into several calls or use blocks-workflow.
-
-## SDK — calling a deployed function
+## SDK: calling a deployed function
 
 ```ts
-import { BlocksApiError, BlocksFunctionRunError } from "@seliseblocks/client";
+import { BlocksFunctionError } from "@seliseblocks/client";
 import { blocksClient } from "../../lib/blocks/client";
 
-// The value, whether the function is deployed sync or async:
-const quote = await blocksClient.logic.functions.call<{ total: number }>("<functionId>", {
+const quote = await blocksClient.logic.functions.call<{ total: number }>("quote", {
   method: "POST",
-  path: "quotes",            // handler sees input.path === "quotes"
   body: { items: [{ sku: "A1", qty: 2 }] }
 });
+const order = await blocksClient.logic.functions.call("shop/orders/42", { method: "GET" }); // a declared route
 ```
 
-- **`call(id, options)`** — invokes; a sync answer's body is returned, an async run is polled until it finishes and its result parsed. A returned `{ statusCode, headers, body }` is unwrapped to `body`. Throws `BlocksApiError` for platform refusals and 4xx/5xx answers, `BlocksFunctionRunError` (`status`, `errorCode`, `errorMessage`) for a run that failed or timed out.
-- **`invoke(id, options)`** — the transport-level result: `{ kind: "answered", status, headers, body, runId? }` or `{ kind: "accepted", runId, runStatus, pollToken }`. Then **`waitForResult(accepted, { intervalMs, timeoutMs })`** or **`getResult(runId, pollToken)`** to collect it.
-- **`invokeRaw(id, options)`** — the unread `Response`, for a streaming handler (`async function*`); send `headers: { Accept: "text/event-stream" }` for SSE.
-- **`url(id, path?)`** — the absolute public URL to hand to a webhook provider or another backend.
-- Options: `method` (default POST), `path`, `query` (arrays repeat the key), `body`, `headers`, `auth` (default true — set `false` for a Public function called without a session), `respondAsync`, `waitSeconds`, `signal`.
+- **The target** is a function id or a declared custom route path. `path` appends to it, `query` adds parameters, and `method` defaults to POST.
+- **`call(target, options)`** returns the parsed body. **`invoke()`** returns `{ status, headers, body, requestId }`. **`invokeRaw()`** returns the unread `Response` for streaming. **`url(target, path?)`** returns the absolute URL to give to another backend.
+- **Answers are always synchronous.** There is no 202 + poll token, `waitForResult` or `BlocksFunctionRunError` any more (client 0.4.0). Start long work with `ctx.queue.add` and answer at once.
+- **Errors.** A `{ code, message, fix, requestId }` body throws `BlocksFunctionError`, which extends `BlocksApiError` and has `code`, `fix`, `requestId`, `retryable` (429/502/503/504) and `retryAfterSeconds`. Retry only when the function is safe to repeat.
+- **Tokens.** The SDK sends the signed-in user's token. Set `auth: false` for a Public function called without a session.
 
-The SDK sends the signed-in user's token; for a **Token** function that user needs whatever `--roles`/`--permissions` the trigger demands, or the call is 403 `FUNCTION_INVOKE_FORBIDDEN`. Inside the function, `await ctx.blocks.getAccessToken()` returns that same caller's token for calling other Blocks APIs.
-
-**Callers outside the app** (a payment provider's webhook, a cron elsewhere): give them the URL from `blocks logic function url <id>`, the project's tenant id as the `x-blocks-key` header, and — unless the trigger is Public — a Blocks bearer token. A webhook provider that cannot send a token needs `--auth public`; verify its signature inside the handler from `input.rawBody` and `input.headers`.
+**Callers outside the app:** `blocks logic function url <id>` prints the URL and the headers to send: the project as `x-blocks-key`, plus a Bearer token unless the function is Public.
 
 ## Workflow steps
 
-A workflow `function` action step runs a deployed function synchronously and passes its return value to the next step — see blocks-workflow for the node shape. The trigger must keep `workflowEnabled` on. Deleting a function that workflow steps point at is refused (`FUNCTION_DELETE_BLOCKED`) unless `--force`, after which those steps fail.
+A workflow `function` step calls the deployed function with the run's user token, or with no token when no signed-in user started the run. `blocks logic function list` shows `canBeCalledOverHttp` / `needsSignedInCaller` for each function: a Restricted or Signed-in function fails in a step that has no user. `switches --workflow-step off` stops all such calls. A deploy that deletes a function a published workflow step calls fails with `FN_DEPLOY_FUNCTION_IN_USE`. See blocks-workflow for the node shape.
+
+## Limits
+
+Read the plan's values with `blocks logic function limits`. An HTTP call answers within **120 s** (`504 FN_TIMEOUT`). Background runs (`ctx.queue`, Actions, schedules) get up to **30 min**. On a free plan the app sleeps when idle, so the first call answers `503 FN_WAKING`: retry it. Single runs are kept **7 days** (`runs list`), and the daily summary 365 days (`stats --daily`). A file is at most 512 KiB, and the workspace at most 2000 files / 10 MiB.
 
 ## Error codes
 
 | Code | Meaning / next step |
 |---|---|
-| `FUNCTION_NOT_FOUND` | Wrong id or another project — `blocks logic function list`. |
-| `FUNCTION_VALIDATION` | Bad save: `package.json` must declare `"type": "module"`, names 2–64 chars, variable keys must be identifiers. |
-| `FUNCTION_FORBIDDEN_CONTENT` | A credential-looking variable/header holds a typed value (use `{{secret.<id>}}`), or test input carries a credential-looking key. |
-| `FUNCTION_BUILD_FAILED` | `npm install` or image build failed — `blocks logic function build <buildId>` shows the log. |
-| `FUNCTION_BUILD_PENDING` | `deploy` timed out waiting; nothing deployed — rerun with `--build-id`. |
-| `FUNCTION_DELETE_BLOCKED` | Active runs or workflow steps use it — `--force` only after confirming. |
-| `FUNCTION_RATE_LIMITED` / `FUNCTION_UNAVAILABLE` | Wait and retry; nothing ran. |
-| SDK `FUNCTION_INVOKE_NOT_FOUND` | Not deployed, or the id is wrong. |
-| SDK `FUNCTION_INVOKE_METHOD_NOT_ALLOWED` | Verb not in `--http-methods` (the `Allow` header lists the accepted ones). |
+| `FN_CONFLICT` | `push`: the file changed on the server and here since the last `pull`. Pull, merge by hand, push again; `--force` overwrites only after the user agrees. |
+| `FN_NO_SYNC_BASE` | `push` from a folder that was never pulled would overwrite server files. Pull into an empty folder first. |
+| `FN_FIREWALL_REFUSED` | The API's firewall refused the upload (HTTP 403). The named files declare `const <name> = …` (or `let`) and `export default <name>`. Rewrite them as `export default async function (input, ctx) { … }` and push again. |
+| `FN_TOO_LARGE` | A file over 512 KiB, or the workspace over its limits. Nothing was sent. |
+| `FN_MERGE_CONFLICT` | A commit met someone else's change. Run `conflicts <path>`, fix it, push, commit. |
+| `FN_DEPLOY_IN_PROGRESS` / `FN_DEPLOY_RATE_LIMIT` | Wait (`deploys wait <id>`) or retry later. |
+| `FN_DEPLOY_*` (build failed) | `deploys get <id> --log` shows the build log. |
+| `FN_DEPLOY_FUNCTION_IN_USE` | A published workflow step calls a function this deploy removes. |
+| `FN_PERMISSION_MISSING` | A Restricted function has no active IAM permission. Run `set <id> --visibility restricted` to make one. |
+| `FN_NO_TOKEN` / `FN_FORBIDDEN` / `FN_ACCESS_CHANGED` | The caller has no token, its role lacks the permission, or the token predates a role change. |
+| `FN_ROUTE_NOT_FOUND` | Not deployed, wrong id, or no such route. Run `list`, then `deploy`. |
+| `FN_FUNCTION_PAUSED` / `FN_TENANT_PAUSED` | Run `resume <id>` / `resume --all`. |
+| `FN_WAKING` / `FN_TIMEOUT` / `FN_RATE_LIMIT` | Retry: wake-up, over 120 s, rate limit. |
+| `FN_FETCH_BLOCKED` | The function opened a raw connection. Only HTTP/HTTPS calls leave a function. |
 
 ## Gotchas
 
-- **Deploy after every change you want live**, including settings. `test` exercises the *saved* code; the URL serves the *deployed* version.
-- **`ctx` exists only inside the handler.** Touching it at module top level fails the run before the handler is called.
-- **Warm sandboxes are reused across calls — possibly different users'.** Keep clients and caches at module level, never request data or tokens.
-- **Never put a credential in source or a plain variable.** Use a `{{secret.<id>}}` variable; the platform refuses typed credentials.
-- **No SDK path for management.** Creating, saving and deploying from app code is not supported — that is `blocks logic function *` in a terminal.
-- **Pick the right tool:** a single upstream API call with a hidden key → blocks-proxy; event/schedule-driven multi-step logic → blocks-workflow; custom code → this skill.
+- **Pull before you edit, and pull after `create`.** `create` writes the new files in the server draft, not locally.
+- **Deploy after every change you want live**, including settings. `invoke` and the SDK reach the **live** commit, not your draft.
+- **`invoke` sends no token by default** (a Public caller), so a Restricted function answers `401 FN_NO_TOKEN`. `--as-impersonated` sends your own impersonated token and prints a warning: the function runs as you, and one with `allowImpersonatedToken: true` receives that token. Use it only on code you have read.
+- **Background work runs at least once** (5 attempts with backoff). Give every `ctx.queue.add` / Action an idempotency key and make handlers idempotent. Failed events are kept 7 days: `events get`, then `events replay`.
+- **Never put a secret in `config`.** Create it with blocks-secrets, run `secrets allow <name>`, and read it with `ctx.secrets.get(name)`. `config set` refuses a secret-looking key unless `--plain`.
+- **HTTP/HTTPS only.** Packages that open their own sockets (SMTP clients, Redis, MongoDB/SQL drivers, AMQP Service Bus, MQTT) fail with `FN_FETCH_BLOCKED`. Use the service's HTTP API with `fetch`, or `ctx.blocks` for Blocks APIs.
+- **Don't copy the platform types.** `blocks logic function types` writes them locally for type checks, and `rules` prints the build and runtime rule values.
+- **Pick the right tool:** one upstream API call with a hidden key → blocks-proxy; a multi-step graph started by data, a schedule or a webhook → blocks-workflow; custom code → this skill.
 
 ## Example trigger prompts
 
-- "Write a function that computes shipping quotes and call it from the checkout page." → [flows/author-test-deploy.md](flows/author-test-deploy.md), then SDK `blocksClient.logic.functions.call(...)`.
-- "Why did my function fail last night?" → `blocks logic function runs <id> --status failed --json`, then `run <runId>` and `logs <runId>`.
-- "Let Stripe call our function as a webhook." → `save <id> --auth public --http-methods POST`, deploy, `blocks logic function url <id>`; verify the signature from `input.rawBody`.
-- "Use our OpenAI key in the function." → blocks-secrets to create it, then `save <id> --var OPENAI_API_KEY={{secret.<secretId>}}`, deploy.
-- "Roll back the function." → `versions <id>`, `source <id> <versionId>`, write those files to a directory, `save --dir`, `deploy`.
+- "Write a function that computes shipping quotes and call it from checkout." → [flows/author-test-deploy.md](flows/author-test-deploy.md), then `blocksClient.logic.functions.call("quote", …)`.
+- "Why did my function fail last night?" → `blocks logic function runs list --function <id> --status error --json`, `runs get <request-id> --json`, `logs --function <id> --level error --json`.
+- "A background job keeps failing." → `events list --status failed --json`, `events get <id> --json`; fix, deploy, `events replay <id>`.
+- "Let Stripe call our function as a webhook." → `set <id> --visibility public --route "POST /stripe"`, deploy, `url stripe`. Verify the signature in the handler.
+- "Only managers may call the approval function." → `access grant approve --role manager --dry-run`, then `--yes`.
+- "Use our OpenAI key in the function." → blocks-secrets to create it, `secrets allow OPENAI_API_KEY`, `ctx.secrets.get('OPENAI_API_KEY')`.
+- "Roll back the last deploy." → `blocks logic function rollback --dry-run`, then `--yes`. To return to an older commit, run `revert <commit-id>`, then `deploy`.

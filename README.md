@@ -104,7 +104,7 @@ Most areas of the platform split into a pair of skills, and knowing which half y
 | Skill | Covers |
 |---|---|
 | `blocks-workflow` | Event-driven backend logic without a separate backend — data triggers, webhooks, schedules — authored as a JSON graph and imported, published, and exported from the terminal. |
-| `blocks-functions` | Custom backend code: write a Node handler, save, test and deploy it from the terminal, inspect runs and logs, and call it from the app through the SDK or from a workflow step. |
+| `blocks-functions` | Custom backend code: write TypeScript functions in the project's Function App, pull, push and deploy them from the terminal, control who may call them, inspect runs, logs and background events, and call them from the app through the SDK or from a workflow step. |
 | `blocks-proxy` | Calling a third-party API without shipping its URL or keys: proxy routes, secret-backed headers, access rules, timeouts/retries, OpenAPI import, and calling it from the app. |
 
 ### Platform operations

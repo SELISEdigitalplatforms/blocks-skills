@@ -1,71 +1,58 @@
 # The handler contract
 
-A function is an ES module (`"type": "module"`) whose **default export** is the handler. Runtime: Node 24 with `fetch`. Types for all of this: `import("@seliseblocks/client/functions")` — `FunctionHandler`, `FunctionInput`, `FunctionContext`, `FunctionHttpResponse`.
+A function is a TypeScript module under `functions/` whose **default export** is the handler function. The types (`FnHandler`, `FnContext`, `FnMiddleware`, `InitHooks`, `FnUser`, …) are **global** in the platform editor and build, so a function needs no import line. They come from the platform, not from `@seliseblocks/client` (its old `@seliseblocks/client/functions` subpath is gone). For local type checks run `blocks logic function types`; for the exact build and runtime rules (names, limits, triggers) run `blocks logic function rules`. Treat those two as the source of truth and never copy them into the app.
 
-```js
-export default async function handler(input, ctx) {
-  return { ok: true };            // any JSON-serializable value
+```ts
+export default async function (input: { name?: string }, ctx: FnContext) {
+  ctx.log.info('called', { method: ctx.request.method });
+  return { hello: input?.name ?? 'world' };          // any JSON-serializable value
 }
 ```
 
-## `input`
+**Always write `export default async function (input, ctx) { … }`.** Never write `const hello: FnHandler = …; export default hello;`: the web application firewall in front of the Blocks API refuses a file with `const|let <name> = …` and `export default <name>`. The upload fails with HTTP 403, which `push` reports as `FN_FIREWALL_REFUSED` and names the files of that shape. Rewrite those files and push again.
 
-From an HTTP call or a test:
-
-| Field | Value |
-|---|---|
-| `method` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` — always one the trigger accepts |
-| `path` | Whatever followed the function id in the URL (`orders/42`), `""` for the root |
-| `query` | `{ key: value }`; a repeated key is an array |
-| `headers` | Lower-cased **allow-list only**: content-type/length, accept*, user-agent, origin, referer, request/correlation ids, `x-forwarded-*`, and known webhook signature headers (`stripe-signature`, `x-hub-signature*`, `x-github-*`, `x-shopify-*`, `x-slack-*`, `svix-*`, `webhook-*`). Custom headers and `Authorization` never arrive — pass app data in the body or query. |
-| `body` | Parsed JSON, raw text for other content types, `null` for none (always `null` on GET) |
-| `rawBody` | Exact request bytes, base64 — verify webhook signatures against this |
-
-From a **workflow step**, `input` is the previous step's output (or the step's expression) instead — a handler serving both should branch on whether `input.method` is set.
-
-## `ctx`
+## `ctx`, the members the CLI documents
 
 | Member | Use |
 |---|---|
-| `ctx.env.KEY` | Variables, as strings. A `{{secret.<id>}}` variable arrives as the real value, masked in logs. |
-| `ctx.log.info/warn/error/debug(message, data?)` | Log lines kept on the run (`blocks logic function logs <runId>`). `console.*` is captured too. |
-| `ctx.context` | `tenantId`, `userId` (null when Public), `roles`, `permissions`, `isAuthenticated`. |
-| `await ctx.blocks.getAccessToken()` | The caller's Blocks token, for calling other Blocks APIs as that user (`Authorization: Bearer`, with `ctx.context.tenantId` as `x-blocks-key`). `undefined` for a Public call or a scheduled workflow. |
-| `ctx.run` | `id`, `version`, `attempt` (2 on the retry), `invokedBy.type` (`http`/`workflow`/`test`/`replay`). |
-| `ctx.waitUntil(promise)` | Finish work after the answer is sent (audit writes, notifications) instead of leaving a promise un-awaited. |
+| `ctx.request` | The incoming request (`method`, …). |
+| `ctx.log.info/warn/error(message, data?)` | Log lines, read with `blocks logic function logs` / `runs logs <request-id>`. |
+| `ctx.throwError(status, code, message)` | Answer with an error the SDK surfaces as `BlocksFunctionError` (`code`, `message`). |
+| `ctx.requestId` | This call's id: the one `runs get` takes, and a good idempotency key. |
+| `ctx.config.KEY` | Plain settings from `blocks logic function config set KEY value`. Never secrets. |
+| `await ctx.secrets.get(name)` | A Blocks Secrets value, only for names allowed with `secrets allow <name>`. |
+| `ctx.db.collection(name)` | The app's own document store (`findOne`, …); limits in `blocks logic function limits`. |
+| `ctx.queue.add(functionId, payload, { idempotencyKey })` | Run another function in the background (up to 30 min); answer the HTTP call at once. |
+| `ctx.cache`, `ctx.send`, `ctx.schedule`, `ctx.channels` | Cache, Actions, schedules, WebSocket channels: read their signatures in the files `types` writes. |
+| `ctx.blocks` | A ready `@seliseblocks/client` for calling other Blocks APIs. |
 
-`ctx` and `input` exist only inside the handler call. Module top level runs once per sandbox — the place for clients, caches and constants.
+Background work (`ctx.queue`, `ctx.send`, Actions, schedules) runs **at least once**, with 5 attempts and backoff. The same idempotency key runs once. Make every handler with side effects idempotent.
 
-## Controlling the HTTP answer (sync trigger)
+## Settings: `.blocks/functions/<id>.json`
 
-With `--response-mode sync`, return `{ statusCode, headers?, body? }` to set the response:
+Change the file with `blocks logic function set <id> …` (read-merge-write; only the flags given change) or edit it and `push`. Either way it is **not live until deploy**.
 
-```js
-return { statusCode: 404, body: { error: "order not found" } };
-return { statusCode: 302, headers: { location: "/thanks" } };
-```
+| Field | `set` flag | Meaning |
+|---|---|---|
+| `name` | `--name` | Display name (≤128 chars). |
+| `visibility` | `--visibility public\|signed-in\|restricted` | Who may call; `restricted` is stored as `private`. Switching to restricted creates the IAM permission. |
+| `access.resource` | `--access-resource` | The IAM permission `fn::<id>::<8 random>` of a Restricted function. Never change it by hand without a reason. |
+| `triggers` | `--triggers http,action,schedule,websocket` | How it may start. |
+| `routes` | `--route "METHOD /path"` (repeat, ≤50) / `--clear-routes` | Custom routes, e.g. `GET /orders/:id`; callers use the path instead of the id. Methods: GET, POST, PUT, PATCH, DELETE, HEAD. |
+| `tags` | `--tags a,b` | Used by middleware matching. |
+| `actions` | `--actions a,b` | Actions it handles. |
+| `skipMiddleware` | `--skip-middleware a,b` | Middleware not applied to it. |
+| `rateLimitPerMinute` / `bodyLimitBytes` | `--rate-limit <n>\|default`, `--body-limit <n>\|default` | Per-function limits; `default` removes the value. |
+| `invalidToken` | `--invalid-token refuse\|anonymous` | What a bad token does; `anonymous` needs `public`. |
+| `allowImpersonatedToken` | `--allow-impersonated-token` | Whether an operator's impersonated token reaches the function. |
 
-- `statusCode` 200–599. 204/205/304 carry no body.
-- `headers`: content/caching headers (`content-type`, `cache-control`, `etag`, `retry-after`, …), `location` on a 3xx, and `x-*` (not `x-blocks-*`/`x-forwarded-*`). `set-cookie` is always dropped.
-- `body`: a string is sent as is, anything else as JSON. Any other return value is 200 + JSON.
-- A thrown error answers 502, a timeout 504 (`{ error, runId }`). A call still running after ~30 s gets 202 + poll token; the run finishes anyway.
+## Shared code, middleware, start-up
 
-With the default **async** mode the caller gets 202 and the return value becomes the run's `result`; the SDK's `call()` unwraps the same `{ statusCode, body }` shape so both modes read alike.
+- `lib/**/<name>.ts`: shared code, imported as `@lib/<name>`.
+- `middleware/<name>.ts` with `.blocks/middleware/<name>.json`: before/after/error hooks (`FnMiddleware`), matched to functions by id or tag.
+- `init.ts`: `onStart` / `onStop` (`InitHooks`), for clients and connections created once per instance. Instances are reused across calls (possibly different users'), so never keep request data or tokens at module level.
+- `package.json`: npm packages. Only HTTP/HTTPS leaves a function, so packages that open raw sockets fail at run time (`FN_FETCH_BLOCKED`).
 
-## Streaming
+## Timing
 
-An `async function*` handler streams: every `yield` reaches the caller as it happens (SSE with `Accept: text/event-stream`, otherwise chunked text). Read it with the SDK's `invokeRaw()`.
-
-```js
-export default async function* handler(input, ctx) {
-  for (const word of ["one", "two", "three"]) yield word;
-}
-```
-
-## Warm sandboxes
-
-HTTP calls of a deployed function reuse a warm sandbox — module-level state survives between calls, which may be different users'. Keep connections (database clients, HTTP agents) at module level; never keep `input`, `ctx`, tokens or per-user data there. Work still running after the answer (an un-awaited promise) makes the platform replace the sandbox — use `ctx.waitUntil`.
-
-## Retries and idempotency
-
-A run that fails for a retryable reason is run once more, 5 seconds later (`ctx.run.attempt === 2`). A handler with side effects (charging, emailing) should be idempotent — key the effect on something in the input.
+An HTTP call must answer within 120 s (`504 FN_TIMEOUT`). Put longer work on `ctx.queue.add` and return at once, and let the caller poll your own record if it needs the result.
