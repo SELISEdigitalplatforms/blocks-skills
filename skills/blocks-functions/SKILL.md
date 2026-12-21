@@ -21,7 +21,7 @@ For CLI work, use blocks-bootstrap first when the account or project context is 
 ## Workspace layout
 
 ```text
-functions/[a/b/c/]<id>.ts            export default a handler (FnHandler); at most 3 folders; the id is the file name, unique in the project
+functions/[a/b/c/]<id>.ts            export default async function (input, ctx); at most 3 folders; the id is the file name, unique in the project
 .blocks/functions/<id>.json          settings: visibility, triggers, routes, access, tags, actions, limits
 middleware/<name>.ts                 before/after/error hooks, with .blocks/middleware/<name>.json (match by functions or tags)
 lib/**/<name>.ts                     shared code, imported as '@lib/<name>'
@@ -104,6 +104,7 @@ Read the plan's values with `blocks logic function limits`. An HTTP call answers
 |---|---|
 | `FN_CONFLICT` | `push`: the file changed on the server and here since the last `pull`. Pull, merge by hand, push again; `--force` overwrites only after the user agrees. |
 | `FN_NO_SYNC_BASE` | `push` from a folder that was never pulled would overwrite server files. Pull into an empty folder first. |
+| `FN_FIREWALL_REFUSED` | The API's firewall refused the upload (HTTP 403). The named files declare `const <name> = …` (or `let`) and `export default <name>`. Rewrite them as `export default async function (input, ctx) { … }` and push again. |
 | `FN_TOO_LARGE` | A file over 512 KiB, or the workspace over its limits. Nothing was sent. |
 | `FN_MERGE_CONFLICT` | A commit met someone else's change. Run `conflicts <path>`, fix it, push, commit. |
 | `FN_DEPLOY_IN_PROGRESS` / `FN_DEPLOY_RATE_LIMIT` | Wait (`deploys wait <id>`) or retry later. |

@@ -26,15 +26,16 @@ Keep the workspace in `functions-app/` (or `--dir <d>`), not under `blocks/logic
 
 ```ts
 // functions-app/functions/quote.ts: the types are global, no import line
-const quote: FnHandler<{ items: Array<{ sku: string; qty: number }> }> = async (input, ctx) => {
+export default async function (input: { items: Array<{ sku: string; qty: number }> }, ctx: FnContext) {
   if (!input?.items?.length) ctx.throwError(400, 'NO_ITEMS', 'Send at least one item.');
   const prices = ctx.db.collection('prices');
   let total = 0;
   for (const item of input.items) total += ((await prices.findOne({ sku: item.sku }))?.price ?? 0) * item.qty;
   return { total, currency: ctx.config.CURRENCY ?? 'EUR' };
-};
-export default quote;
+}
 ```
+
+Keep this shape: a file with `const quote = …` and `export default quote;` is refused by the API's firewall (`FN_FIREWALL_REFUSED` on push).
 
 Full contract: [../references/handler.md](../references/handler.md). A plain value such as `ctx.config.CURRENCY` is set with `blocks logic function config set CURRENCY EUR`. A secret goes through blocks-secrets plus `secrets allow <name>`.
 

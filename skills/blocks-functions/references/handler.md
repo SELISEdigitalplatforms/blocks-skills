@@ -1,14 +1,15 @@
 # The handler contract
 
-A function is a TypeScript module under `functions/` whose **default export** is an `FnHandler`. The types (`FnHandler`, `FnContext`, `FnMiddleware`, `InitHooks`, `FnUser`, …) are **global** in the platform editor and build, so a function needs no import line. They come from the platform, not from `@seliseblocks/client` (its old `@seliseblocks/client/functions` subpath is gone). For local type checks run `blocks logic function types`; for the exact build and runtime rules (names, limits, triggers) run `blocks logic function rules`. Treat those two as the source of truth and never copy them into the app.
+A function is a TypeScript module under `functions/` whose **default export** is the handler function. The types (`FnHandler`, `FnContext`, `FnMiddleware`, `InitHooks`, `FnUser`, …) are **global** in the platform editor and build, so a function needs no import line. They come from the platform, not from `@seliseblocks/client` (its old `@seliseblocks/client/functions` subpath is gone). For local type checks run `blocks logic function types`; for the exact build and runtime rules (names, limits, triggers) run `blocks logic function rules`. Treat those two as the source of truth and never copy them into the app.
 
 ```ts
-const hello: FnHandler<{ name?: string }> = async (input, ctx) => {
+export default async function (input: { name?: string }, ctx: FnContext) {
   ctx.log.info('called', { method: ctx.request.method });
   return { hello: input?.name ?? 'world' };          // any JSON-serializable value
-};
-export default hello;
+}
 ```
+
+**Always write `export default async function (input, ctx) { … }`.** Never write `const hello: FnHandler = …; export default hello;`: the web application firewall in front of the Blocks API refuses a file with `const|let <name> = …` and `export default <name>`. The upload fails with HTTP 403, which `push` reports as `FN_FIREWALL_REFUSED` and names the files of that shape. Rewrite those files and push again.
 
 ## `ctx`, the members the CLI documents
 
