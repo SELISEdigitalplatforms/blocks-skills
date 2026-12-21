@@ -161,7 +161,7 @@ Surface: **CLI** = terminal/admin, project-scoped · **SDK** = `@seliseblocks/cl
 | Skill | Use when | Surface |
 |---|---|---|
 | `blocks-workflow` | Event-driven backend logic without a separate backend: react to Data Gateway inserts/updates/deletes, expose a webhook, run on a schedule, call external APIs. Authors the workflow graph as JSON and loads it with `logic workflow import/export/save/publish/unpublish`. No SDK path. | CLI |
-| `blocks-functions` | **Custom backend code**: a Node handler the platform runs on demand. Write `index.js`, then `logic function save/test/deploy` (plus runs, logs, replay); call it from app code with `blocksClient.logic.functions.call()/invoke()` or from a workflow `function` step. Triggers (methods, Public vs Token, sync vs async), variables and `{{secret.<id>}}` references. | Both |
+| `blocks-functions` | **Custom backend code**: the project's TypeScript Function App (`functions/<id>.ts` + settings) on Blocks OS. `logic function pull/push/deploy` (plus create, set, access grant, runs, logs, events, rollback); call it from app code with `blocksClient.logic.functions.call()/invoke()` or from a workflow `function` step. Visibility (Public, Signed-in, Restricted + role grants), routes, `ctx.config` and allowed secrets. | Both |
 | `blocks-proxy` | **Calling a third-party API without exposing its URL or keys**: configure a proxy with `logic proxy *` (routes, `{{$VAR.name}}` secret headers, access, timeout/retry/breaker, rate limit, OpenAPI import, versions, request logs), then call it with `blocksClient.logic.proxy.request()`. | Both |
 
 ### Platform operations
