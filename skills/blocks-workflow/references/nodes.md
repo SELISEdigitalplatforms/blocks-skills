@@ -1,6 +1,6 @@
 # Workflow node catalogue
 
-Every node in a workflow file carries `id`, `name`, `category`, `type`, `version` (`"v1"` or `"v2"`), `position:{x,y}`, `parameters:{...}`, `settings:{}`, and optional `pinData`/`handle`. This file lists every `type`, its exact `parameters` fields, allowed values, and output handles.
+Every node in a workflow file carries `id`, `name`, `category`, `type`, `version` (`"v1"` or `"v2"`; `"v3"` for `function`), `position:{x,y}`, `parameters:{...}`, `settings:{}`, and optional `pinData`/`handle`. This file lists every `type`, its exact `parameters` fields, allowed values, and output handles.
 
 **Versions**: the engine picks the executor by (`type`, `version`). Keep the version a fetched workflow returns. `switch`, `merge`, `splitOut`, `iamUser`, `notification`, `blocksEvent`, `errorTrigger` and `manual` exist only as `"v2"`; every other type runs as `"v1"` or `"v2"` alike. An unregistered version of those other types runs as `"v1"`; a `v2`-only type with another version fails the step.
 
@@ -138,10 +138,15 @@ Routes a request through the Proxy service (no upstream credential in the node).
 - `pathParams`: `{ [name]: expression }`; `haveQuery`: bool; `queryParams`: `{ [k]: expression }`; `havebody`: bool (lowercase, as in `httpRequest`); `body`: JSON/expression
 
 ### `function`
-Runs a deployed Blocks function and waits for its result (the step's output is the handler's parsed return value). The function must be deployed and have `workflowEnabled` on its trigger; find ids with `blocks logic function list`. The step waits for the function's own 30 s limit — a wait setting is ignored.
-- `functionId`: string (required)
-- `inputMode`: `"item"` (default — the incoming item's output is the handler's `input`) or `"expression"`
+Calls a deployed Blocks function over HTTP, once per input item (current node `version` is `"v3"`; v1/v2 steps still run, as a POST by id). The project is always the `x-blocks-key`. The run's user token is sent when a signed-in user started the run; otherwise no token is sent, so a Restricted or Signed-in function fails there (`blocks logic function list` shows `canBeCalledOverHttp` / `needsSignedInCaller`). Each item's output is `{ status, headers, body }`. A non-2xx answer, a timeout or no answer fails the item, and a failed item fails the step. The step fails without calling anything when the project turned function steps off (`blocks logic function switches --workflow-step off`).
+- `functionId`: string (required); find ids with `blocks logic function list`
+- `route`: a declared route of the function as `"METHOD /path"` (e.g. `"GET /orders/:id"`); empty = call by id
+- `method`: method of a call by id (default `"POST"`; a route brings its own)
+- `pathParameters`: `{ [name]: expression }` for the route's `:name` parts (and `*`); `queryParameters`: `{ [k]: expression }`
+- `headers`: extra headers; `x-blocks-key`, `Authorization` and other platform headers are refused
+- `inputMode`: `"item"` (default: the input item as the JSON body), `"expression"` (sends `inputExpression`) or `"none"`; GET and HEAD never send a body
 - `inputExpression`: JSON/expression, used only when `inputMode` is `"expression"`
+- `timeoutSeconds`: how long to wait, 1–120 (default 60)
 
 ---
 
