@@ -1,6 +1,6 @@
 ---
 name: blocks-bootstrap
-description: "Get a user from any starting state to a working SELISE Blocks setup — CLI installed, logged in, project selected — using the `blocks` CLI, never raw fetch/curl. Detects state from `blocks auth status --json` and `blocks doctor --json`, then routes to a flow: select or create a project, inventory a project that already exists, resolve the app's OIDC client, add a social identity provider, create the first end user, scaffold a new web app, or wire an existing one. Use for a new user, for `not_logged_in`/`project_not_selected`, or whenever login/project/app state is unclear."
+description: "Get a user from any starting state to a working SELISE Blocks setup — CLI installed, logged in, project selected — using the `blocks` CLI, never raw fetch/curl. Detects state from `blocks auth status --json`, `blocks doctor --json`, and `blocks instance list --json`, then routes to a flow: add or switch a named or self-hosted instance, select or create a project, inventory an existing project, resolve the app's OIDC client, add a social identity provider, create the first end user, scaffold a new web app, or wire an existing one. Use for a new user, for `not_logged_in`/`project_not_selected`, for a self-hosted or other Blocks deployment, or whenever login/project/app state is unclear."
 ---
 
 # Blocks — Bootstrap
@@ -20,6 +20,7 @@ Everything here goes through `blocks`. Never a raw `fetch`/`curl` against a Bloc
 - The user wants to build on Blocks and has not said where they are starting from.
 - The user handed you an `x-blocks-key` and expects you to pick that project up.
 - The user asks to log the CLI out of Blocks or clear the current CLI session.
+- The user wants to work on a self-hosted or other named Blocks deployment, asks which instance is active, or a command failed with an instance error code (`instance_not_found`, `instance_not_configured`, `instance_mismatch`, `account_instance_mismatch`, `confirmation_required` from `blocks instance add`).
 
 Once the CLI is logged in, a project is selected, and the user is asking for a specific capability (data schemas, localization, mail, storage, roles), that capability's own skill owns the work — hand off rather than continuing here.
 
@@ -27,13 +28,14 @@ Once the CLI is logged in, a project is selected, and the user is asking for a s
 
 Minimum CLI version: `0.13.0`. Every Blocks skill is checked against this version of `blocks` or newer; an older CLI is missing commands and flags they cite.
 
-Run all four before asking the user anything. None of them mutates, and none prints a token value. (`npm view` is a public registry lookup; if it fails offline, continue without the comparison.)
+Run all five before asking the user anything. None of them mutates, and none prints a token value. (`npm view` is a public registry lookup; if it fails offline, continue without the comparison.) `blocks instance list --json` reports the active instance and any folder pin; `apiKey` in that output is a public identifier.
 
 ```bash
 blocks --version
 npm view @seliseblocks/cli-os version
 blocks auth status --json
 blocks doctor --json
+blocks instance list --json
 ```
 
 `auth status` reports only existence and freshness — `missing`, `expired`, `valid`, or `available` (present, but with no recorded expiry) — for four tokens:
@@ -52,6 +54,7 @@ normal project mode, not a broken login. Read it like this:
 | `blocks --version` fails with command not found | CLI not installed | Ask before installing `npm install -g @seliseblocks/cli-os@latest`, then re-probe |
 | `blocks --version` is below the minimum CLI version above | CLI too old for these skills | Tell the user both versions and ask confirmation to run `npm install -g @seliseblocks/cli-os@latest`; never update without a yes. If they decline, say plainly which skill steps may fail, and don't work around a missing command |
 | `blocks --version` is behind `npm view @seliseblocks/cli-os version` | CLI outdated | Tell the user both versions and ask confirmation to run `npm install -g @seliseblocks/cli-os@latest`; never update without a yes. If they decline, continue on the old version and expect missing commands/flags/defaults relative to these skills — name the gap instead of silently working around it |
+| Folder pin or active instance is not `selise-cloud` | Custom instance in use | Read it from `blocks instance list --json` and keep using that instance. Do not switch back to `selise-cloud` unless the user asks |
 | All four tokens `missing` | No login in this resolved context | Local: `blocks login --account <name>`; Studio: report missing launcher bootstrap/context |
 | Account AT and RT valid/available; project pair missing | Account mode | List/select a project or perform an account-only operation |
 | `accountAccessToken` `expired`, `accountRefreshToken` `valid` | Recoverable | `blocks auth refresh --json`, then re-probe |
@@ -59,6 +62,7 @@ normal project mode, not a broken login. Read it like this:
 | `projectAccessToken` `expired`, `projectRefreshToken` valid/available | Recoverable project mode | `blocks auth refresh --project --json`, then re-probe |
 | An access token exists but its matching refresh token is missing | Non-refreshable session | Re-login locally; in Studio, report failed/expired bootstrap |
 | Any token `available` | Present, expiry unknown — treat as usable but unproven | Continue; on `api_auth_failed`, re-login explicitly locally or report Studio bootstrap failure |
+| User named a self-hosted or other deployment, or a custom instance still needs adding or signing in | Needs the instance flow | [flows/instances.md](flows/instances.md) |
 | Account mode, no project selected | Needs a project | [flows/project-selection.md](flows/project-selection.md) |
 | Project mode and intended project selected | Ready | Confirm the project with the user, then route below |
 
@@ -82,7 +86,9 @@ account or config directory.
 
 Do not set `BLOCKS_CONFIG_DIR` for ordinary local work. Reuse the user's normal
 OS-scoped CLI context and interact with it only through `blocks` commands. Probe
-first. If no account is active in a non-interactive run, ask which account to
+first. Local agents may add, list, and switch named instances with
+[flows/instances.md](flows/instances.md); do not switch the active instance
+unless the user asks. If no account is active in a non-interactive run, ask which account to
 use; never pick another configured account. Run device login yourself with an
 explicit name, relay the verification URL/code, and keep the process running
 while the user approves it:
@@ -118,13 +124,15 @@ the current CLI does not provide one.
 
 ## Log in
 
-If the user has never used SELISE Blocks at all, they need an account before this will work. Send them to `https://os.seliseblocks.com` to sign up, wait for them to confirm the account exists, then log in. Do not run `blocks login` first and let them discover the problem at the verification page.
+If the user has never used SELISE Blocks at all, they need an account before this will work. On SELISE cloud, send them to `https://os.seliseblocks.com` to sign up, wait for them to confirm the account exists, then log in. On a custom instance, send them to that instance's console URL from `blocks instance show <name>`. Do not run `blocks login` first and let them discover the problem at the verification page.
 
 ```bash
 blocks login --account <name>
 ```
 
-The CLI authenticates itself with no setup: there is nothing to register in a portal first, no client id or secret to collect from the user, and nothing about how it authenticates to look up or report. It prints a verification URL and user code, opens the browser to the verification page when it can, then polls until authorized and stores account tokens that refresh themselves afterwards.
+On SELISE cloud the CLI authenticates itself with no setup: there is nothing to register in a portal first, no client id or secret to collect from the user, and nothing about how it authenticates to look up or report. It prints a verification URL and user code, opens the browser to the verification page when it can, then polls until authorized and stores account tokens that refresh themselves afterwards.
+
+On a custom instance, add it first with [flows/instances.md](flows/instances.md), then run `blocks login --instance <name>` (plus `--account <name>` when the user names one). A self-hosted instance may need `--client-id` when adding it. Do not ask a SELISE cloud user for a URL.
 
 Run it yourself rather than only telling the user to run it, so you can read the printed code and URL back to them and confirm the result. Verify with `blocks auth status --json` afterwards — do not assume it worked.
 
@@ -136,6 +144,7 @@ For "log me out of Blocks", run `blocks logout` for the resolved account. It rev
 
 | Situation | Go to |
 |---|---|
+| Self-hosted or other named Blocks deployment, instance list/show/switch/pin/remove/export/import, or an instance error code | [flows/instances.md](flows/instances.md) |
 | No project selected — the user gave a key, needs to choose one, or has none yet | [flows/project-selection.md](flows/project-selection.md) |
 | Project selected, and the user wants to know what is already set up in it | [flows/existing-project.md](flows/existing-project.md) |
 | Nobody can log into the app — OIDC client, identity provider, or OIDC not enabled | [flows/oidc-client.md](flows/oidc-client.md) |
@@ -163,7 +172,8 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 - **Never invent a project key, domain, API URL, or client id.** If you cannot read it from a command, ask.
 - **Service contracts come from the published OpenAPI files, not memory.** To check a request or response shape, read `https://api.seliseblocks.com/<service>/v4/swagger/<doc>/swagger.json`: `<service>/<doc>` is `data/data`, `localization/localization`, `iam/v1` or `release/v1` (checked 2026-12-02; for data and localization the `v1` document is the whole platform's, not the service's). The files carry `info.version: v1` and no revision, so cite the date you read one. Reading a contract is not calling the service: calls still go through the CLI or SDK.
 - **Treat a GraphQL response carrying an `errors` array as a failure** even when the HTTP status is 200.
-- **An unknown command or flag usually means the CLI is outdated.** Compare `blocks --version` against `npm view @seliseblocks/cli-os version` before working around it.
+- **An unknown command or flag usually means the CLI is outdated.** Compare `blocks --version` against `npm view @seliseblocks/cli-os version` before working around it. If `blocks instance` is unknown, the CLI is older than the minimum; follow the upgrade-confirmation rows above and never install without a yes.
+- **Respect the resolved instance.** Do not switch the active instance or edit `blocks.json` unless the user asks. For a one-off command on another instance, pass `--instance <name>`.
 - **Run CLI commands sequentially per config directory.** Authentication transitions are mutex-protected; parallel invocations can fail with `auth_transition_busy`.
 
 ## Known error codes
@@ -174,7 +184,7 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 | `organization_disabled` | Not a login problem: the user's organization is disabled. Ask an admin (or support) to enable it, or select another project with `blocks use <tenantId>`; don't run `blocks login`. The stored refresh token is kept. |
 | `refresh_temporarily_unavailable` | The identity provider couldn't check the organization right now. Retry `blocks auth refresh` (or the command) later; the stored token is kept, so don't log in again. |
 | `account_not_configured` | Run `blocks login --account <account>` in the same resolved config store; never borrow another account |
-| `account_not_selected` | Pass `--account <account>` or log in that named account; never choose one silently |
+| `account_not_selected` | Pass `--account <account>` or log in that named account; never choose one silently. On a custom instance with no account, see [flows/instances.md](flows/instances.md) |
 | `account_session_suspended` | Run `blocks deselect` before the account-only operation, then reselect when needed |
 | `auth_transition_busy` | Wait for the other CLI process using this config directory, then retry sequentially |
 | `device_login_denied` | The user denied approval; start a new login only when they ask |
@@ -191,3 +201,4 @@ Two skills are deliberately **not** on the build path — `blocks new web` alrea
 | `no_tenant_group` | Pass a known `--repo-id` to `release builds list` |
 | `api_auth_failed` | `blocks auth status --json`, then log in again |
 | `impersonation_invalid_client` | Not a stale token. Give an admin the CLI client id printed in the error and have them register that client for project impersonation. Re-login, reselect, and AuthController config changes will not fix it. |
+| Instance codes (`instance_not_found`, `instance_not_configured`, `instance_mismatch`, `account_instance_mismatch`, `confirmation_required`, and the rest) | Follow [flows/instances.md](flows/instances.md). Never edit `blocks.json` or the CLI config by hand, and never retry `account_instance_mismatch` with another account. |

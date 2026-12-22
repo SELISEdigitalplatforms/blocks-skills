@@ -18,6 +18,8 @@ blocks projects get --json
 
 `projects get` is the verification step, not decoration: it proves the key resolves to a project this account can actually reach, and returns the name, environment, and application domains you will need later. If it fails, say so plainly and fall back to Branch B rather than guessing at a corrected key.
 
+`blocks use <tenantId>` also writes the instance pin into `blocks.json` (`name`, `apiBaseUrl`, `apiKey`, `osBaseUrl`; no secrets). `blocks deselect` clears the project selection and leaves that pin. Do not edit `blocks.json` by hand. If the pin names an instance this CLI does not have, or disagrees with the local instance, follow [instances.md](instances.md).
+
 Then continue to the inventory flow if the user asked what is already there.
 
 ## Branch B — no key, and the account has projects
