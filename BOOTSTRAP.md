@@ -16,7 +16,7 @@ or with nothing at all:
 
 > Read `https://raw.githubusercontent.com/SELISEdigitalplatforms/blocks-skills/main/BOOTSTRAP.md` and follow it to bootstrap this repo, then help me sign in and get started — I'm new to Blocks.
 
-Both of those run [Step 9](bootstrap/step-9-get-to-work.md) after the install. Neither asks the user for a URL; see that step for why there isn't one to ask for. The same entry point handles a repo that is already bootstrapped — "follow it to update the Blocks skills in this repo", "…to set Blocks up for Gemini too".
+Both of those run [Step 9](bootstrap/step-9-get-to-work.md) after the install. Neither asks the user for a URL by default; SELISE cloud is used unless the user says they use a self-hosted or other Blocks deployment. See that step for when a console URL is asked for. The same entry point handles a repo that is already bootstrapped — "follow it to update the Blocks skills in this repo", "…to set Blocks up for Gemini too".
 
 The agent executing this runbook does the work with its own shell and file tools. There is no installer to run and nothing to add to the target repo's dependencies.
 
@@ -145,7 +145,7 @@ These hold for every task above, whichever files it reads.
 - **Read the files your task names, from the clone, in full.** Don't work from memory of an earlier version of this runbook, and don't skip a step's file.
 - **Front doors follow the agents in use, never the table.** Detect, show the user, let them correct it, then build for that list only. Installing every directory the table knows about is wrong even if it would work.
 - **Existence checks only** when detecting agents. Never open, list, or print anything inside `~/.claude`, `~/.codex`, `~/.gemini`, or any other agent's home directory — several hold tokens.
-- **Never ask the user for a Blocks OS or API URL.** The CLI's endpoints are built in. The portal (`https://os.seliseblocks.com`) is the only URL you ever name, and only for account creation or adding an environment to an existing project.
+- **Do not ask the user for a Blocks OS or API URL by default.** Use `selise-cloud`. Only when the user says they use a self-hosted or other Blocks deployment, or names its console URL, follow the instance flow in `blocks-bootstrap` and ask for the console URL if they did not give it. The portal (`https://os.seliseblocks.com`) is the URL you name for SELISE cloud account creation or adding an environment to an existing project.
 - **Don't edit skill content while copying.** No rewriting for the target repo's stack, no trimming. Skills are verified against the live platform; an edited copy is unverified.
 - **Don't import anything outside the distributable markers.**
 - **Ask the reporting question once and record exactly what was answered.** Never write `opt-in` without a clear yes, and never send a report on your own authority under `opt-out`. What a report may and may not contain is set by **Report what you find** in the imported rules, and that applies to this run too.
