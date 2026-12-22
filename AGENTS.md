@@ -45,6 +45,7 @@ Read-only probe when state is unknown:
 blocks --version
 blocks auth status --json
 blocks doctor --json
+blocks instance list --json
 ```
 
 If `blocks` is missing, stop the probe and ask before installing. Don't claim bootstrap is runnable until the CLI exists.
@@ -67,7 +68,8 @@ If a skill named in the routing table isn't installed, the fix is to update the 
 - **Never raw `fetch`/`curl` against `api.seliseblocks.com`.** Use the `blocks` CLI or the `@seliseblocks/client` SDK. Every skill states which surface it uses. Bypassing them with raw HTTP is the failure mode these skills exist to prevent. The one sanctioned raw `curl` is the anonymous report endpoint at `seliseblocks.com/api/reports` (see **Report what you find**), which is not the platform API.
 - **Never send a report to Blocks unless reporting is `opt-in` or the user asked for that report**, and never put anything identifying or secret in one. The rules are in **Report what you find** below.
 - **`--dry-run` before `--yes`** on every mutating CLI command. Get human confirmation before destructive or cloud-mutating operations.
-- **Never read the CLI's local storage files** (config/token/secret files on disk) or print anything inside them — client ids, root tenant id, account names, tokens. Interact only through `blocks` commands. To repair broken state use `blocks login`, `blocks auth remove <account>`, `blocks projects list --json`, `blocks use <tenantId>`.
+- **Never read the CLI's local storage files** (config/token/secret files on disk) or print anything inside them — client ids, root tenant id, account names, tokens. Interact only through `blocks` commands. To repair broken state use `blocks login`, `blocks auth remove <account>`, `blocks projects list --json`, `blocks use <tenantId>`. `apiKey` (the X-Blocks-Key / root tenant ID) printed by `blocks instance list` or `blocks instance show` is a public identifier and may be relayed; tokens stay off-limits.
+- **Respect the resolved instance.** Never switch the active instance or edit `blocks.json` unless the user asks. Pass `--instance <name>` for a one-off command on another instance.
 - **`blocks projects create` accepts the Blocks terms on the user's behalf** (`isAcceptBlocksTerms`, `isUseBlocksExclusively`). Never run it without explicit consent to that, and never to "try something" — it provisions real cloud tenancy. Run `--dry-run --json` first, then `--yes` only after approval. It creates exactly one app in the `dev` environment; further environments are portal-only.
 - **Never expose secrets or credentials.** `blocks secrets get` and friends exist for operating the store, not for printing values into a conversation or a file the user did not ask for. Never work around a missing capability with raw HTTP.
 - **Don't attribute work to an AI tool** anywhere in this repo — no assistant names in docs, comments, or commit messages.
@@ -115,7 +117,7 @@ Surface: **CLI** = terminal/admin, project-scoped · **SDK** = `@seliseblocks/cl
 
 | Skill | Use when | Surface |
 |---|---|---|
-| `blocks-bootstrap` | New user, or `not_logged_in` / `project_not_selected`. Detects state via `blocks auth status --json` / `doctor --json`, closes install/login/project gaps, resolves the app OIDC client, scaffolds with `blocks new web`, and runs `blocks init` inside the app dir only when the work needs project-local Blocks files. **Run before any other skill when state is unknown.** | CLI |
+| `blocks-bootstrap` | New user, or `not_logged_in` / `project_not_selected`. Detects state via `blocks auth status --json` / `doctor --json` / `instance list --json`, closes install/login/project gaps, adds or switches a named instance when the user is on a self-hosted or other deployment, resolves the app OIDC client, scaffolds with `blocks new web`, and runs `blocks init` inside the app dir only when the work needs project-local Blocks files. **Run before any other skill when state is unknown.** | CLI |
 
 ### Data
 
@@ -178,6 +180,7 @@ Surface: **CLI** = terminal/admin, project-scoped · **SDK** = `@seliseblocks/cl
 ### Routing notes
 
 - **Own account vs. other users vs. role definitions** — `blocks-iam-account` / `blocks-iam-users` / `blocks-iam-access-control`. Pick by whose record changes.
+- **Named instance, self-hosted, or other Blocks deployment** — `blocks-bootstrap`. SELISE cloud stays the default; ask for a console URL only when the user says they use another deployment.
 - **Configuration vs. implementation** — most areas split in two: a CLI skill that defines the thing and an SDK skill that consumes it at runtime. "Create a schema" is configuration; "fetch products" is implementation.
 - **`notifier` sends, `notification` configures.** Different services.
 - **Inline call vs. workflow** — a single call the app makes itself ("send this email", "save this record") belongs to that service's skill. Reach for `blocks-workflow` only when the logic must run server-side on an event, webhook, or schedule.
