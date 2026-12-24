@@ -121,6 +121,8 @@ if (!presign || typeof presign !== "object") {
 const result = presign as {
   uploadUrl: string;
   fileId: string;
+  fileVersionId: string;
+  uploadCompletionRequired?: boolean;
   isSuccess: boolean;
   errors?: Record<string, string>;
 };
@@ -132,11 +134,23 @@ await blocksClient.data.files.uploadToUrl({
   body: file,
   contentType: file.type || "application/octet-stream",
 });
+
+if (result.uploadCompletionRequired) {
+  const completed = await blocksClient.data.files.completeUpload({
+    fileId: result.fileId,
+    fileVersionId: result.fileVersionId,
+  });
+  if (completed.verificationStatus !== "Verified") {
+    throw new Error(completed.rejectionReason ?? `Upload not verified: ${completed.verificationStatus}`);
+  }
+}
 ```
 
 `uploadToUrl` is provider-direct and sends no bearer token or `x-blocks-key`. The SDK adds Azure's `x-ms-blob-type: Blockblob` header unless overridden; ensure that header matches the signed provider policy (the presign response's `requiredHeaders` names the ones the provider expects).
 
-The SDK has no upload-completion call yet. If the presign response says `uploadCompletionRequired`, the file stays quarantined until the upload is completed with its `fileId` and `fileVersionId`. Use `blocks data files complete-upload` from the terminal, or avoid completion-required access modifiers for app-code uploads until the SDK exposes it.
+Completion is needed when the project's storage configuration requires it for the file's access modifier; the presign response then says `uploadCompletionRequired: true`. The uploaded file stays quarantined and unreadable until `completeUpload` is called after the PUT. It returns a `verificationStatus` of `Unverified`, `Quarantined`, `Verified`, or `Rejected` (with a `rejectionReason`). Use the file only when the status is `Verified`.
+
+`completeUpload` needs `@seliseblocks/client` 0.5.0 or later. With an older SDK, upgrade it or run `blocks data files complete-upload <fileId> <fileVersionId>` from the terminal.
 
 ### Local-storage upload
 
