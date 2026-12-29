@@ -26,7 +26,7 @@ Once the CLI is logged in, a project is selected, and the user is asking for a s
 
 ## State detection — probe, don't interrogate
 
-Minimum CLI version: `0.13.0`. Every Blocks skill is checked against this version of `blocks` or newer; an older CLI is missing commands and flags they cite.
+Minimum CLI version: `0.14.0`. Every Blocks skill is checked against this version of `blocks` or newer; an older CLI is missing commands and flags they cite.
 
 Run all five before asking the user anything. None of them mutates, and none prints a token value. (`npm view` is a public registry lookup; if it fails offline, continue without the comparison.) `blocks instance list --json` reports the active instance and any folder pin; `apiKey` in that output is a public identifier.
 
