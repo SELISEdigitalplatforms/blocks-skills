@@ -1,6 +1,6 @@
 ---
 name: blocks
-description: "Start here for any SELISE Blocks work. Routes a plain-language request — sign-in and projects, SSO, users, roles, MFA, data schemas and records, file storage, translations, mail, notifications, workflows, functions, proxies, secrets, deployments — to the right Blocks skill, and carries the rules every Blocks skill follows: the blocks CLI and @seliseblocks/client SDK only, never raw HTTP to the platform API; --dry-run before --yes; never read the CLI's credential files; when to report a finding. Use whenever work touches SELISE Blocks, the blocks CLI, or @seliseblocks/client."
+description: "Start here for any SELISE Blocks work. Routes a plain-language request — sign-in and projects, SSO, users, roles, MFA, data schemas and records, file storage, translations, mail, notifications, workflows, functions, proxies, AI agents and their knowledge, secrets, deployments — to the right Blocks skill, and carries the rules every Blocks skill follows: the blocks CLI and @seliseblocks/client SDK only, never raw HTTP to the platform API; --dry-run before --yes; never read the CLI's credential files; when to report a finding. Use whenever work touches SELISE Blocks, the blocks CLI, or @seliseblocks/client."
 ---
 
 <!-- GENERATED from the distributable region of AGENTS.md by scripts/generate-router.mjs.
@@ -166,6 +166,13 @@ Surface: **CLI** = terminal/admin, project-scoped · **SDK** = `@seliseblocks/cl
 | `blocks-functions` | **Custom backend code**: the project's TypeScript Function App (`functions/<id>.ts` + settings) on Blocks OS. `logic function pull/push/deploy` (plus create, set, access grant, runs, logs, events, rollback); call it from app code with `blocksClient.logic.functions.call()/invoke()` or from a workflow `function` step. Visibility (Public, Signed-in, Restricted + role grants), routes, `ctx.config` and allowed secrets. | Both |
 | `blocks-proxy` | **Calling a third-party API without exposing its URL or keys**: configure a proxy with `logic proxy *` (routes, `{{$VAR.name}}` secret headers, access, timeout/retry/breaker, rate limit, OpenAPI import, versions, request logs), then call it with `blocksClient.logic.proxy.request()`. | Both |
 
+### AI agents
+
+| Skill | Use when | Surface |
+|---|---|---|
+| `blocks-agents` | Building, setting up, testing or publishing an **AI agent**: prompt, soul, model, attached knowledge, tools and subagents, asking it a question. `agents create/update/configure/soul/ask/publish`. | CLI |
+| `blocks-agents-knowledge` | **What agents know**: knowledge folders and the texts, links and Q&A in them, and checking that retrieval finds it. `agents kb *`. | CLI |
+
 ### Platform operations
 
 | Skill | Use when | Surface |
@@ -187,5 +194,6 @@ Surface: **CLI** = terminal/admin, project-scoped · **SDK** = `@seliseblocks/cl
 - **`notifier` sends, `notification` configures.** Different services.
 - **Inline call vs. workflow** — a single call the app makes itself ("send this email", "save this record") belongs to that service's skill. Reach for `blocks-workflow` only when the logic must run server-side on an event, webhook, or schedule.
 - **Proxy vs. function vs. workflow** — forwarding to one third-party API with a hidden key is `blocks-proxy`; code you write (validation, computation, several calls, a webhook handler) is `blocks-functions`; a multi-step graph started by a data event or schedule is `blocks-workflow`, which can call both as steps.
+- **Agent vs. its knowledge** — how an agent behaves and which folders it uses is `blocks-agents`; what is in those folders is `blocks-agents-knowledge`. An answer that ignores the documents starts in `blocks-agents`.
 - **`blocks-data-storage` operates on files; `blocks-storage-configuration` chooses the provider underneath.**
 - Dependencies: schema work must be reloaded before CRUD sees it; SSO implementation needs a registered OIDC client and HTTPS on the real domain to test.

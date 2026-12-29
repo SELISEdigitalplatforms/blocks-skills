@@ -107,6 +107,13 @@ Most areas of the platform split into a pair of skills, and knowing which half y
 | `blocks-functions` | Custom backend code: write TypeScript functions in the project's Function App, pull, push and deploy them from the terminal, control who may call them, inspect runs, logs and background events, and call them from the app through the SDK or from a workflow step. |
 | `blocks-proxy` | Calling a third-party API without shipping its URL or keys: proxy routes, secret-backed headers, access rules, timeouts/retries, OpenAPI import, and calling it from the app. |
 
+### AI agents
+
+| Skill | Covers |
+|---|---|
+| `blocks-agents` | AI agents from the terminal: create, set the prompt, soul, model, knowledge and tools, ask it a question, publish, and retire it. |
+| `blocks-agents-knowledge` | What agents know: knowledge folders, texts, web links and Q&A pairs, and checking that retrieval finds them. |
+
 ### Platform operations
 
 | Skill | Covers |
@@ -146,6 +153,8 @@ Notify a user when their order ships                      → blocks-notifier
 When an order is created, call our fulfilment API         → blocks-workflow
 Write a function that prices a cart at checkout           → blocks-functions
 Call the weather API from the browser without its key     → blocks-proxy
+Create an agent that answers product questions            → blocks-agents
+Teach the support agent our return policy                 → blocks-agents-knowledge
 Deploy the current branch and check the build             → blocks-release-deployment
 ```
 

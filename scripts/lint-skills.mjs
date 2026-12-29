@@ -61,7 +61,7 @@ const minCliVersion = JSON.parse(readFileSync(join(repoRoot, "package.json"), "u
 const DESCRIPTION_HARD_LIMIT = 1024;
 const DESCRIPTION_WARN_LIMIT = 700;
 const NAME_LIMIT = 64;
-const ENDPOINT_PATTERN = /\/(iam|data|os|logic|release|localization)\/v4\/[A-Za-z0-9/{}._-]*/g;
+const ENDPOINT_PATTERN = /\/(agents|iam|data|os|logic|release|localization)\/v4\/[A-Za-z0-9/{}._-]*/g;
 // The one sanctioned exception to check 4: a workflow `httpRequest` node has to
 // name its URL, and the unattended Data Gateway call example in blocks-workflow
 // needs the gateway path. One path in one file; anything else still fails.
